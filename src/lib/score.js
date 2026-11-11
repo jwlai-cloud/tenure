@@ -1,0 +1,100 @@
+// Tenure scoring. Plain logic, no Forge imports, so it runs under `node --test`.
+
+// Signal weights (PRD "How the score works"). Positive = good outcome.
+export const WEIGHTS = {
+  completed: 1, // work item done and not reopened
+  merged_clean: 1, // PR merged with no changes requested
+  changes_requested: -1,
+  reopened: -1, // reopened within 14 days of Done
+  build_failed: -1,
+  reverted: -2,
+};
+
+export const LEVELS = ['Probation', 'Supervised', 'Trusted'];
+
+// ponytail: thresholds are one site-wide constant. Per-project config when a team asks.
+export const THRESHOLDS = { minSamples: 3, probationBelow: 0.6, trustedFrom: 0.9, trustedMinSamples: 5, window: 20 };
+
+// Work types we treat as risky for gates (validator, check_autonomy).
+export const RISKY = ['migration', 'deploy', 'security', 'infra', 'database'];
+export const KNOWN_TYPES = [...RISKY, 'docs', 'tests', 'bugfix', 'feature', 'refactor'];
+
+const norm = (s) => String(s ?? '').trim().toLowerCase();
+
+// Work type = first known label, else first component, else first label, else "general".
+export function workTypeOf({ labels = [], components = [] } = {}) {
+  const ls = labels.map(norm).filter(Boolean);
+  return ls.find((l) => KNOWN_TYPES.includes(l)) || norm(components[0]) || ls[0] || 'general';
+}
+
+export const isRisky = (workType) => RISKY.includes(norm(workType));
+
+// signals: [{ type, at, issueKey? }] -> record summary for one agent + work type.
+export function score(signals = [], t = THRESHOLDS) {
+  const recent = [...signals]
+    .filter((s) => WEIGHTS[s.type] !== undefined)
+    .sort((a, b) => String(a.at).localeCompare(String(b.at)))
+    .slice(-t.window);
+  let good = 0;
+  let bad = 0;
+  const counts = {};
+  for (const s of recent) {
+    counts[s.type] = (counts[s.type] ?? 0) + 1;
+    const w = WEIGHTS[s.type];
+    if (w > 0) good += w;
+    else bad -= w;
+  }
+  const samples = recent.length;
+  const rate = good + bad ? good / (good + bad) : null;
+  let level;
+  if (samples < t.minSamples) level = 'Supervised';
+  else if (rate < t.probationBelow) level = 'Probation';
+  else if (rate >= t.trustedFrom && samples >= t.trustedMinSamples) level = 'Trusted';
+  else level = 'Supervised';
+  return { level, samples, rate, counts, enoughHistory: samples >= t.minSamples };
+}
+
+// One line a person reads, e.g. "2 of 5 migration jobs reverted. Probation."
+export function summary(rec, workType) {
+  if (!rec.enoughHistory) return `Not enough history on ${workType} work yet (${rec.samples} outcome${rec.samples === 1 ? '' : 's'}). Supervised by default.`;
+  const c = rec.counts;
+  const jobs = rec.samples;
+  const bad = [
+    c.reverted && `${c.reverted} reverted`,
+    c.reopened && `${c.reopened} reopened`,
+    c.changes_requested && `${c.changes_requested} sent back`,
+    c.build_failed && `${c.build_failed} broke the build`,
+  ].filter(Boolean);
+  const head = bad.length ? `${bad.join(', ')} of ${jobs} ${workType} outcomes` : `${jobs} clean ${workType} outcomes in a row`;
+  return `${head}. ${rec.level}.`;
+}
+
+export const ACTIONS = ['open_pr', 'merge', 'migrate', 'deploy', 'complete'];
+
+// check_autonomy rule (ADR 0002 layer 1). -> { decision: allowed | require_review | denied, reason }
+export function decide(level, action, workType) {
+  const risky = isRisky(workType);
+  const a = norm(action);
+  if (!ACTIONS.includes(a)) return { decision: 'require_review', reason: `Unknown action "${action}". Ask a human.` };
+  if (level === 'Trusted') return { decision: 'allowed', reason: `Trusted on ${workType} work.` };
+  if (level === 'Supervised') {
+    if (risky && a !== 'open_pr') return { decision: 'require_review', reason: `Supervised on ${workType} work: a human must approve before you ${a}.` };
+    return { decision: 'allowed', reason: `Supervised on ${workType} work; ${a} is allowed, a human reviews the result.` };
+  }
+  // Probation
+  if (a === 'open_pr') return { decision: 'require_review', reason: `On probation for ${workType} work: open a draft PR for human review.` };
+  if (risky) return { decision: 'denied', reason: `On probation for ${workType} work: you may not ${a}. Open a draft PR and hand it to a human.` };
+  return { decision: 'require_review', reason: `On probation for ${workType} work: a human must approve before you ${a}.` };
+}
+
+// Workflow validator rule (ADR 0002 layer 2): block an agent on Probation moving risky work to Done.
+export function blocksDone(level, workType) {
+  return level === 'Probation' && isRisky(workType);
+}
+
+// Reopen signal: status moved out of a Done category within 14 days of the last Done.
+export const REOPEN_WINDOW_MS = 14 * 24 * 3600 * 1000;
+export function isReopen({ fromCategory, toCategory, doneAt, now }) {
+  if (fromCategory !== 'done' || toCategory === 'done' || !doneAt) return false;
+  return Date.parse(now) - Date.parse(doneAt) <= REOPEN_WINDOW_MS;
+}
