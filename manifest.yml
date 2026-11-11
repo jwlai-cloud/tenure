@@ -1,10 +1,150 @@
 modules:
+  llm:
+    - key: tenure-llm
+      model:
+        - claude
+  rovo:agent:
+    - key: tenure-test-agent
+      name: Tenure Test Agent
+      description: A test AI teammate for trying Tenure. Assign it a Jira work item; Tenure records what happens.
+      prompt: resource:agent-prompt;prompt.md
+      conversationStarters:
+        - What is my autonomy level on this work item?
+        - Give me the mission brief for this work item.
+      actions:
+        - get-mission-brief
+        - check-autonomy
+        - report-run
+  rovo:mcp:
+    - key: tenure-mcp
+      name: Tenure
+      tools:
+        - get-mission-brief
+        - check-autonomy
+        - report-run
+  action:
+    - key: get-mission-brief
+      name: get_mission_brief
+      function: actions
+      actionVerb: GET
+      description: >-
+        Before starting work on a Jira work item, get its mission brief: goal, owners,
+        constraints, and past agent failures on this kind of work.
+      inputs:
+        issueKey:
+          title: Work item key
+          type: string
+          required: true
+          description: The Jira work item key, e.g. TEN-3.
+    - key: check-autonomy
+      name: check_autonomy
+      function: actions
+      actionVerb: GET
+      description: >-
+        Before a risky step on a Jira work item, ask whether the agent may do it. Returns
+        allowed, require_review or denied, with the reason and the agent's level. Follow the answer.
+      inputs:
+        issueKey:
+          title: Work item key
+          type: string
+          required: true
+          description: The Jira work item key, e.g. TEN-3.
+        action:
+          title: Intended action
+          type: string
+          required: true
+          description: One of open_pr, merge, migrate, deploy, complete.
+        agentAccountId:
+          title: Agent account ID
+          type: string
+          required: false
+          description: The agent's Atlassian account ID. Defaults to the work item's assignee.
+    - key: report-run
+      name: report_run
+      function: actions
+      actionVerb: CREATE
+      description: After working on a Jira work item, report what was done so Tenure can record the run.
+      inputs:
+        issueKey:
+          title: Work item key
+          type: string
+          required: true
+          description: The Jira work item key, e.g. TEN-3.
+        summary:
+          title: Summary
+          type: string
+          required: true
+          description: One or two sentences on what was done.
+        prLink:
+          title: PR link
+          type: string
+          required: false
+          description: Link to the pull request, if any.
+        testsRun:
+          title: Tests run
+          type: string
+          required: false
+          description: Which tests ran and whether they passed.
+  jira:issuePanel:
+    - key: tenure-panel
+      title: Tenure
+      resource: panel-ui
+      render: native
+      resolver:
+        function: resolver
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+  jira:globalPage:
+    - key: tenure-home
+      title: Tenure
+      resource: home-ui
+      render: native
+      resolver:
+        function: resolver
+  jira:workflowValidator:
+    - key: tenure-gate
+      name: Tenure autonomy gate
+      description: Blocks moving risky work to Done while the assigned AI agent is on Probation for that work type.
+      function: validate
+      projectTypes:
+        - company-managed
+        - team-managed
+  trigger:
+    - key: tenure-issue-trigger
+      function: on-issue-event
+      events:
+        - avi:jira:assigned:issue
+        - avi:jira:updated:issue
+  consumer:
+    - key: tenure-job-consumer
+      queue: tenure-jobs
+      function: run-job
   function:
     - key: resolver
       handler: index.handler
+    - key: actions
+      handler: index.actions
+    - key: validate
+      handler: index.validate
+    - key: on-issue-event
+      handler: index.onIssueEvent
+    - key: run-job
+      handler: index.runJob
+      timeoutSeconds: 300
+resources:
+  - key: panel-ui
+    path: src/frontend/panel.jsx
+  - key: home-ui
+    path: src/frontend/home.jsx
+  - key: agent-prompt
+    path: src/prompts
 permissions:
   scopes:
     - storage:app
+    - read:jira-work
+    - write:jira-work
+    - read:jira-user
+    - manage:jira-project
+    - manage:jira-configuration
 app:
   runtime:
     name: nodejs22.x

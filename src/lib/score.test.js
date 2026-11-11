@@ -59,3 +59,17 @@ test('isReopen within 14 days only', () => {
   assert.equal(isReopen({ ...base, now: '2026-11-20T00:00:00Z' }), false);
   assert.equal(isReopen({ ...base, fromCategory: 'new', now: '2026-11-02T00:00:00Z' }), false);
 });
+
+import { missionBrief } from './brief.js';
+test('mission brief: goal, constraints, failures', () => {
+  const b = missionBrief({
+    issue: { key: 'TEN-1', summary: 'Add index to orders', reporter: { name: 'Lee', accountId: 'u1' } },
+    text: 'Speed up order lookups. Must run online with no table lock. Never drop columns.',
+    workType: 'migration',
+    records: [{ agentName: 'Bot', signals: [{ type: 'reverted', issueKey: 'TEN-0', at: '2026-11-01' }, { type: 'completed', at: '2026-11-02' }] }],
+  });
+  assert.equal(b.goal, 'Add index to orders — Speed up order lookups.');
+  assert.deepEqual(b.constraints, ['Must run online with no table lock.', 'Never drop columns.']);
+  assert.equal(b.pastFailures.length, 1);
+  assert.equal(b.pastFailures[0].workItem, 'TEN-0');
+});

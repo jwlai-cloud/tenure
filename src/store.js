@@ -1,0 +1,46 @@
+// The ledger (ADR 0003, changed by ADR 0006): plain Forge KVS keys, Jira side only.
+// One key per agent + work type holds that pair's signals; one key lists all pairs.
+import { kvs } from '@forge/kvs';
+import { score } from './lib/score.js';
+
+const pairKey = (agentId, workType) => `led:${agentId}:${workType}`;
+const MAX_SIGNALS = 200; // ponytail: older signals dropped; score only reads the last 20.
+
+export async function addSignal({ agentId, agentName, workType, type, issueKey, note, at = new Date().toISOString() }) {
+  const key = pairKey(agentId, workType);
+  const rec = (await kvs.get(key)) ?? { agentId, agentName, workType, signals: [] };
+  // Same signal for the same work item twice in a minute = duplicate trigger delivery.
+  if (rec.signals.some((s) => s.type === type && s.issueKey === issueKey && Math.abs(Date.parse(s.at) - Date.parse(at)) < 60_000)) return rec;
+  rec.agentName = agentName || rec.agentName;
+  rec.signals = [...rec.signals, { type, issueKey, note, at }].slice(-MAX_SIGNALS);
+  await kvs.set(key, rec);
+  // ponytail: read-change-write of the pair list, no lock. Fine at hackathon volume.
+  const pairs = (await kvs.get('pairs')) ?? [];
+  if (!pairs.some((p) => p.agentId === agentId && p.workType === workType)) await kvs.set('pairs', [...pairs, { agentId, agentName, workType }]);
+  return rec;
+}
+
+// -> { agentId, agentName, workType, signals, level, samples, rate, counts, enoughHistory }
+export async function record(agentId, workType) {
+  const rec = (await kvs.get(pairKey(agentId, workType))) ?? { agentId, workType, signals: [] };
+  return { ...rec, ...score(rec.signals) };
+}
+
+export async function allRecords() {
+  const pairs = (await kvs.get('pairs')) ?? [];
+  return Promise.all(pairs.map((p) => record(p.agentId, p.workType)));
+}
+
+export async function clearAgent(agentId) {
+  const pairs = (await kvs.get('pairs')) ?? [];
+  for (const p of pairs.filter((x) => x.agentId === agentId)) await kvs.delete(pairKey(p.agentId, p.workType));
+  await kvs.set('pairs', pairs.filter((x) => x.agentId !== agentId));
+}
+
+export const getDoneAt = (issueId) => kvs.get(`done:${issueId}`);
+export const setDoneAt = (issueId, at) => kvs.set(`done:${issueId}`, at);
+export const getRun = (issueKey) => kvs.get(`run:${issueKey}`);
+export const setRun = (issueKey, run) => kvs.set(`run:${issueKey}`, run);
+export const getMeta = (k) => kvs.get(`meta:${k}`);
+export const setMeta = (k, v) => kvs.set(`meta:${k}`, v);
+export { kvs };

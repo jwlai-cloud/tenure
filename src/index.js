@@ -1,0 +1,67 @@
+import Resolver from '@forge/resolver';
+import { asUser } from './atlassian.js';
+import { allRecords, getRun, getMeta } from './store.js';
+import { summary } from './lib/score.js';
+import * as t from './tenure.js';
+import { demoProject, demoHistory, demoIssues, PROJECT_KEY } from './demo.js';
+
+const resolver = new Resolver();
+
+const issueKeyOf = (context) => {
+  const key = context.extension?.issue?.key ?? context.extension?.issue?.id;
+  if (!key) throw new Error('No work item in context.');
+  return key;
+};
+
+const card = (rec, workType) => rec && { agentId: rec.agentId, agentName: rec.agentName, level: rec.level, samples: rec.samples, enoughHistory: rec.enoughHistory, summary: summary(rec, workType), recent: rec.signals.slice(-5).reverse() };
+
+resolver.define('getPanel', async ({ context }) => {
+  // Read as the user so the panel shows only what they can see.
+  const { issue, workType, agent, rec } = await t.issueRecord(asUser(), issueKeyOf(context));
+  return {
+    issueKey: issue.key,
+    workType,
+    assignee: issue.assignee,
+    record: agent?.isAgent ? card(rec, workType) : null,
+    peers: (await t.peers(workType)).map((r) => ({ agentName: r.agentName, level: r.level, samples: r.samples, summary: summary(r, workType) })),
+    run: await getRun(issue.key),
+  };
+});
+
+resolver.define('getHome', async () => ({
+  records: (await allRecords()).map((r) => ({ ...card(r, r.workType), workType: r.workType })),
+  testAgent: await getMeta('testAgent'),
+  lastAssignee: await getMeta('lastAssignee'),
+  projectKey: PROJECT_KEY,
+}));
+
+resolver.define('demoProject', ({ context }) => demoProject({ accountId: context.accountId }));
+resolver.define('demoHistory', () => demoHistory());
+resolver.define('demoIssues', () => demoIssues());
+
+export const handler = resolver.getDefinitions();
+
+// One function behind the three MCP tools. Runs with the calling user's permissions.
+export async function actions(payload, context) {
+  const moduleKey = payload?.context?.moduleKey ?? context?.moduleKey ?? '';
+  const issueKey = String(payload?.issueKey ?? payload?.context?.jira?.issueKey ?? '').trim().toUpperCase();
+  if (!/^[A-Z][A-Z0-9_]+-\d+$/.test(issueKey)) return { error: 'Give a Jira work item key, e.g. TNR-1.' };
+  try {
+    if (moduleKey.includes('check-autonomy') || payload.action) return await t.checkAutonomy(asUser(), { issueKey, action: payload.action, agentAccountId: payload.agentAccountId });
+    if (moduleKey.includes('report-run') || payload.summary) return await t.reportRun(asUser(), payload && { ...payload, issueKey }, context?.principal?.accountId ?? payload?.context?.accountId);
+    return await t.getMissionBrief(asUser(), issueKey);
+  } catch (e) {
+    console.error(`action ${moduleKey} failed: ${e.message}`);
+    return { error: e.status === 404 ? `${issueKey} not found or you cannot see it.` : 'Tenure could not answer. Try again.' };
+  }
+}
+
+export const validate = (args) => t.validate(args);
+export const onIssueEvent = (event) => t.onIssueEvent(event);
+
+export async function runJob(event) {
+  const body = event.body ?? {};
+  if (body.type === 'run') return void (await t.runTestAgent(body.issueId));
+  console.warn(`unknown job type: ${body.type}`);
+}
+

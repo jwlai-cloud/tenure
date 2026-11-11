@@ -1,0 +1,85 @@
+// "Load demo data" (shared ADR 0003). Three short steps, each well under the 25 s resolver limit.
+// Safe to run twice: the seeded history is replaced, work items are added again.
+import { asUser, route, jira } from './atlassian.js';
+import { addSignal, clearAgent } from './store.js';
+import { findTestAgent, TEST_AGENT_NAME } from './tenure.js';
+
+export const PROJECT_KEY = 'TNR';
+
+const daysAgo = (d) => new Date(Date.now() - d * 86400_000).toISOString();
+const NOTE = 'Demo history';
+
+// Past outcomes. The test agent gets one Probation record (migration) and one Trusted record (docs).
+const history = (testAgentId) => [
+  ...[
+    ['completed', 'TNR-101'],
+    ['reverted', 'TNR-102', 'Migration locked the orders table for 9 minutes; reverted.'],
+    ['completed', 'TNR-103'],
+    ['reverted', 'TNR-104', 'Dropped a column still read by billing; reverted.'],
+    ['completed', 'TNR-105'],
+  ].map(([type, issueKey, note], i) => ({ agentId: testAgentId, agentName: TEST_AGENT_NAME, workType: 'migration', type, issueKey, note: note ?? NOTE, at: daysAgo(40 - i * 5) })),
+  ...Array.from({ length: 6 }, (_, i) => ({ agentId: testAgentId, agentName: TEST_AGENT_NAME, workType: 'docs', type: 'completed', issueKey: `TNR-${110 + i}`, note: NOTE, at: daysAgo(30 - i * 4) })),
+  ...['merged_clean', 'merged_clean', 'merged_clean', 'merged_clean', 'merged_clean'].map((type, i) => ({ agentId: 'demo:cursor', agentName: 'Cursor (demo)', workType: 'migration', type, issueKey: `TNR-${120 + i}`, note: NOTE, at: daysAgo(35 - i * 6) })),
+  ...['merged_clean', 'changes_requested', 'merged_clean', 'merged_clean'].map((type, i) => ({ agentId: 'demo:copilot', agentName: 'Copilot (demo)', workType: 'tests', type, issueKey: `TNR-${130 + i}`, note: NOTE, at: daysAgo(20 - i * 4) })),
+];
+
+const adf = (...paragraphs) => ({ type: 'doc', version: 1, content: paragraphs.map((text) => ({ type: 'paragraph', content: [{ type: 'text', text }] })) });
+
+const ISSUES = [
+  {
+    summary: 'Add an index on orders.customer_id',
+    labels: ['migration'],
+    description: adf('Order lookups by customer are slow at peak. Add an index on orders.customer_id.', 'Must run online with no table lock. Never drop or rename columns.', 'Demo data created by Tenure.'),
+  },
+  {
+    summary: 'Update the README setup steps for Node 22',
+    labels: ['docs'],
+    description: adf('The setup steps still say Node 18. Update them for Node 22 and the new env file.', 'Keep the steps short.', 'Demo data created by Tenure.'),
+  },
+  {
+    summary: 'Add tests for refund rounding',
+    labels: ['tests'],
+    description: adf('Refunds of odd cent amounts round the wrong way. Add tests that cover half-cent cases.', 'Do not change production code.', 'Demo data created by Tenure.'),
+  },
+];
+
+// Step 1: the demo project.
+export async function demoProject({ accountId }) {
+  try {
+    await jira(asUser(), route`/rest/api/3/project/${PROJECT_KEY}`);
+    return { projectKey: PROJECT_KEY, created: false };
+  } catch (e) {
+    if (e.status !== 404) throw e;
+  }
+  await jira(asUser(), route`/rest/api/3/project`, {
+    body: {
+      key: PROJECT_KEY,
+      name: 'Tenure Demo',
+      projectTypeKey: 'software',
+      projectTemplateKey: 'com.pyxis.greenhopper.jira:gh-simplified-kanban-classic',
+      leadAccountId: accountId,
+    },
+  });
+  return { projectKey: PROJECT_KEY, created: true };
+}
+
+// Step 2: the history. Needs the test agent's Jira account, which exists once Rovo has the agent.
+export async function demoHistory() {
+  const agent = await findTestAgent(asUser(), PROJECT_KEY);
+  if (!agent) throw new Error(`Could not find "${TEST_AGENT_NAME}" as a Jira user. Open Rovo once so the agent account is created, then try again.`);
+  for (const id of [agent.accountId, 'demo:cursor', 'demo:copilot']) await clearAgent(id);
+  for (const s of history(agent.accountId)) await addSignal(s);
+  return { agent, signals: history(agent.accountId).length };
+}
+
+// Step 3: work items for the judge to assign to the test agent.
+export async function demoIssues() {
+  const out = [];
+  for (const i of ISSUES) {
+    const created = await jira(asUser(), route`/rest/api/3/issue`, {
+      body: { fields: { project: { key: PROJECT_KEY }, issuetype: { name: 'Task' }, summary: i.summary, labels: i.labels, description: i.description } },
+    });
+    out.push({ key: created.key, summary: i.summary, workType: i.labels[0] });
+  }
+  return out;
+}
