@@ -5,7 +5,9 @@ import { addSignal, clearAgent } from './store.js';
 import { findTestAgent, TEST_AGENT_NAME } from './tenure.js';
 import { addGate } from './lib/gate.js';
 
-export const PROJECT_KEY = 'TNR';
+// TENURE_DEMO_KEY (a Forge variable) lets a dev check run Load demo data on a fresh project (#11).
+const override = String(process.env.TENURE_DEMO_KEY ?? '').trim().toUpperCase();
+export const PROJECT_KEY = /^[A-Z][A-Z0-9]{1,9}$/.test(override) ? override : 'TNR';
 
 const daysAgo = (d) => new Date(Date.now() - d * 86400_000).toISOString();
 const NOTE = 'Demo history';

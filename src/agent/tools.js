@@ -141,6 +141,71 @@ export function makeTools({ jira, route, store }) {
     },
   };
 
+  // ---- Mission brief tools (#23) ----
+
+  const searchRelatedWork = {
+    name: 'search_related_work',
+    description: 'Find other work items of the same work type in this project, most recently updated first: key, summary, status, assignee. Use it to find earlier attempts at similar work.',
+    effect: 'read',
+    schema: {
+      type: 'object',
+      properties: { key: KEY, workType: { type: 'string', pattern: '^[a-z0-9_-]{1,40}$', description: 'Work type, e.g. migration' } },
+      required: ['key', 'workType'],
+      additionalProperties: false,
+    },
+    async run({ key, workType }, ctx) {
+      inScope(key, ctx);
+      const project = key.split('-')[0];
+      // Both values are pattern-checked above, so they are safe inside the JQL string.
+      const jql = `project = "${project}" AND labels = "${workType}" AND key != "${key}" ORDER BY updated DESC`;
+      const res = await jira(ctx.asApp(), route`/rest/api/3/search/jql`, { body: { jql, maxResults: 10, fields: ['summary', 'status', 'assignee', 'updated'] } });
+      const items = (res.issues ?? []).map((i) => ({
+        cite: ctx.cite(i.key),
+        key: i.key,
+        summary: trim(i.fields?.summary, 200),
+        status: i.fields?.status?.name ?? null,
+        assignee: i.fields?.assignee?.displayName ?? null,
+        updated: i.fields?.updated ?? null,
+      }));
+      return { workType, items };
+    },
+  };
+
+  const getLinkedPages = {
+    name: 'get_linked_pages',
+    description: 'List the pages and links attached to a Jira work item (for example Confluence decision pages): title and URL. Use it to find decisions and specs that apply.',
+    effect: 'read',
+    schema: { type: 'object', properties: { key: KEY }, required: ['key'], additionalProperties: false },
+    async run({ key }, ctx) {
+      inScope(key, ctx);
+      const links = await jira(ctx.asApp(), route`/rest/api/3/issue/${key}/remotelink`);
+      const pages = (links ?? [])
+        .map((l) => ({ title: trim(l.object?.title, 200), url: l.object?.url ?? '', kind: /confluence/i.test(l.application?.type ?? '') ? 'confluence page' : 'link', id: l.globalId ?? String(l.id) }))
+        .filter((p) => /^https:\/\//.test(p.url))
+        .map((p) => ({ cite: ctx.cite(`page:${p.id}`), ...p }));
+      return { key, pages };
+    },
+  };
+
+  const getComponentOwners = {
+    name: 'get_component_owners',
+    description: "Find who owns a work item's area: the leads of its components and the project lead.",
+    effect: 'read',
+    schema: { type: 'object', properties: { key: KEY }, required: ['key'], additionalProperties: false },
+    async run({ key }, ctx) {
+      inScope(key, ctx);
+      const i = await jira(ctx.asApp(), route`/rest/api/3/issue/${key}?fields=components,project`);
+      const owners = [];
+      for (const c of (i.fields?.components ?? []).slice(0, 5)) {
+        const comp = await jira(ctx.asApp(), route`/rest/api/3/component/${c.id}`).catch(() => null);
+        if (comp?.lead) owners.push({ cite: ctx.cite(`owner:${comp.lead.accountId}`), role: `lead of component ${comp.name}`, name: comp.lead.displayName, accountId: comp.lead.accountId });
+      }
+      const project = await jira(ctx.asApp(), route`/rest/api/3/project/${key.split('-')[0]}`).catch(() => null);
+      if (project?.lead) owners.push({ cite: ctx.cite(`owner:${project.lead.accountId}`), role: 'project lead', name: project.lead.displayName, accountId: project.lead.accountId });
+      return { key, owners };
+    },
+  };
+
   const listPastFailures = {
     name: 'list_past_failures',
     description: 'List recorded bad outcomes (reverted, reopened, sent back, broke the build) by any agent on one work type, newest first. Use it for mission briefs and to compare a new outcome with earlier ones.',
@@ -149,6 +214,8 @@ export function makeTools({ jira, route, store }) {
     async run({ workType }, ctx) {
       const failures = (await store.allRecords())
         .filter((r) => r.workType === workType)
+        // A run that serves people outside the reviewer flow (the mission brief) sees only this project.
+        .map((r) => (ctx.input?.projectOnly ? { ...r, signals: r.signals.filter((x) => String(x.issueKey ?? '').split('-')[0] === String(ctx.input.issueKey ?? '').split('-')[0]) } : r))
         .flatMap((r) => r.signals.filter((s) => BAD.includes(s.type)).map((s) => ({ agentId: r.agentId, agent: r.agentName ?? r.agentId, ...s })))
         .sort((a, b) => String(b.at).localeCompare(String(a.at)))
         .slice(0, 15)
@@ -230,5 +297,5 @@ export function makeTools({ jira, route, store }) {
     },
   };
 
-  return { getWorkItem, getWorkItemHistory, getWorkItemComments, getAgentRecord, listPastFailures, recordVerdict, recordOutcomeSignal, proposeLevelChange };
+  return { getWorkItem, getWorkItemHistory, getWorkItemComments, getAgentRecord, listPastFailures, searchRelatedWork, getLinkedPages, getComponentOwners, recordVerdict, recordOutcomeSignal, proposeLevelChange };
 }

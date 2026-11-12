@@ -7,7 +7,7 @@ import * as t from './tenure.js';
 import { demoProject, demoHistory, demoIssues, demoGate, PROJECT_KEY } from './demo.js';
 import { gateKeyFrom } from './lib/gate.js';
 
-import { reviewer, reviewsFor, runBelongsTo, frontDoor, afterStep } from './agent/index.js';
+import { reviewer, briefer, reviewsFor, runBelongsTo, frontDoor, afterStep, latestBrief } from './agent/index.js';
 
 const resolver = new Resolver();
 
@@ -30,6 +30,7 @@ resolver.define('getPanel', async ({ context }) => {
     peers: (await t.peers(workType)).map((r) => ({ agentName: r.agentName, level: r.level, samples: r.samples, summary: summary(r, workType) })),
     run: await getRun(issue.key),
     reviews: await reviewsFor(issue.key),
+    brief: await latestBrief(issue.key),
   };
 });
 
@@ -94,7 +95,8 @@ export async function actions(payload, context) {
       result = await t.reportRun(asUser(), { ...payload, issueKey }, context?.principal?.accountId ?? payload?.context?.accountId);
     } else {
       tool = 'get_mission_brief';
-      result = await frontDoor.brief(issueKey, asUser());
+      // The rule-built brief always; the agent-written, cited brief when one has run (#23).
+      result = { ...(await frontDoor.brief(issueKey, asUser())), agentBrief: await latestBrief(issueKey) };
     }
     // One line per tool call, so a Rovo or MCP session can be traced in `forge logs`.
     console.log(`tool ${tool} ${issueKey} action=${payload.action ?? '-'} agent=${result.agent ?? '-'} -> ${result.decision ?? result.level ?? (result.recorded ? 'recorded' : 'ok')}`);
@@ -107,6 +109,7 @@ export async function actions(payload, context) {
 
 export const validate = (args) => t.validate(args);
 export const agentStep = async (event, context) => {
+  if ((event?.body ?? event)?.agent === 'mission-brief') return briefer.step(event, context);
   const out = await reviewer.step(event, context);
   await afterStep((event?.body ?? event)?.runId); // throws on failure, so the queue retries
   return out;

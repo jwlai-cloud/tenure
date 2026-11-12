@@ -179,3 +179,33 @@ test('an outcome signal is dated at the event, not at the approval', async () =>
   await tools.recordOutcomeSignal.run({ agentId: 'bot', workType: 'migration', type: 'reopened', workItem: 'TNR-1', evidence: 'x' }, c);
   assert.equal(store.recs['bot:migration'].signals.at(-1).at, '2026-11-10T08:00:00Z');
 });
+
+test('search_related_work: JQL built only from checked values, same project, cited', async () => {
+  let body;
+  const jira = async (_c, path, opts) => { body = opts.body; assert.match(path, /search\/jql/); return { issues: [{ key: 'TNR-102', fields: { summary: 'Index orders', status: { name: 'Done' }, assignee: { displayName: 'Bot' } } }] }; };
+  const tools = makeTools({ jira, route, store: fakeStore() });
+  const out = await tools.searchRelatedWork.run({ key: 'TNR-1', workType: 'migration' }, ctx());
+  assert.equal(body.jql, 'project = "TNR" AND labels = "migration" AND key != "TNR-1" ORDER BY updated DESC');
+  assert.equal(out.items[0].cite, 'c1:TNR-102');
+  await assert.rejects(tools.searchRelatedWork.run({ key: 'HR-1', workType: 'migration' }, ctx()), /outside this run/);
+});
+
+test('get_linked_pages keeps https links only and cites each page', async () => {
+  const jira = async () => [
+    { globalId: 'appId=1&pageId=42', application: { type: 'com.atlassian.confluence' }, object: { title: 'ADR-012', url: 'https://x.atlassian.net/wiki/spaces/D/pages/42' } },
+    { id: 7, object: { title: 'bad', url: 'javascript:alert(1)' } },
+  ];
+  const out = await makeTools({ jira, route, store: fakeStore() }).getLinkedPages.run({ key: 'TNR-1' }, ctx());
+  assert.equal(out.pages.length, 1);
+  assert.equal(out.pages[0].kind, 'confluence page');
+  assert.equal(out.pages[0].cite, 'c1:page:appId=1&pageId=42');
+});
+
+test('list_past_failures can be limited to the run\'s project', async () => {
+  const seed = { 'bot:migration': { agentId: 'bot', agentName: 'Bot', workType: 'migration', signals: [{ type: 'reverted', issueKey: 'TNR-2', at: '2026-11-01' }, { type: 'reverted', issueKey: 'HR-7', at: '2026-11-02' }] } };
+  const tools = makeTools({ jira: null, route, store: fakeStore(seed) });
+  const all = await tools.listPastFailures.run({ workType: 'migration' }, ctx());
+  const mine = await tools.listPastFailures.run({ workType: 'migration' }, ctx({ input: { issueKey: 'TNR-1', projectOnly: true } }));
+  assert.deepEqual(all.failures.map((f) => f.workItem).sort(), ['HR-7', 'TNR-2']);
+  assert.deepEqual(mine.failures.map((f) => f.workItem), ['TNR-2']);
+});

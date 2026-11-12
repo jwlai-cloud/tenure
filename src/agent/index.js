@@ -8,6 +8,7 @@ import { createAgent, timelineRows } from '@codegeist/agent';
 import { makeTools } from './tools.js';
 import { makeFrontDoor } from './frontdoor.js';
 import { reviewerConfig, reviewGoal } from './reviewer.js';
+import { briefConfig, briefGoal } from './briefer.js';
 import { jira } from '../atlassian.js';
 import * as store from '../store.js';
 import { fallbackFor } from '../lib/fallback.js';
@@ -42,6 +43,42 @@ export const reviewer = createAgent({
   api,
   queue: new Queue({ key: 'agent-steps' }),
 });
+
+// The mission brief agent (#23). Same queue; agentStep sends each job to the agent named in it.
+export const briefer = createAgent({
+  ...briefConfig(Object.values(tools)),
+  chat,
+  kvs,
+  api,
+  queue: new Queue({ key: 'agent-steps' }),
+});
+
+// One brief per assignment (`onceKey`, e.g. the changelog ID). Runs from a trigger: asApp only.
+export async function startBrief({ issueKey, agentName }, onceKey) {
+  try {
+    await kvs.set(`brief-once:${issueKey}:${onceKey}`, true, { keyPolicy: 'FAIL_IF_EXISTS', ttl: { value: 30, unit: 'DAYS' } });
+  } catch {
+    return null; // duplicate delivery
+  }
+  const { runId } = await briefer.start({ goal: briefGoal({ issueKey, agentName }), input: { issueKey, projectOnly: true } });
+  await kvs.set(`brief:${issueKey}`, runId);
+  return runId;
+}
+
+// The latest agent-written brief for a work item: claims with the IDs they cite.
+export async function latestBrief(issueKey) {
+  const runId = await kvs.get(`brief:${issueKey}`);
+  if (!runId) return null;
+  const run = await briefer.get(runId);
+  if (!run) return null;
+  const sourcesOf = (cites) => [...new Set((cites ?? []).map((t) => String(t).split(':').slice(1).join(':')))];
+  return {
+    status: run.status,
+    at: run.createdAt ?? null,
+    summary: run.answer?.summary ?? null,
+    claims: (run.answer?.claims ?? []).map((c) => ({ text: c.text, sources: sourcesOf(c.cites) })),
+  };
+}
 
 const onceKey_ = (input, onceKey) => `review-once:${input.issueKey}:${onceKey}`;
 
