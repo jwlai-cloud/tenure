@@ -13,8 +13,19 @@
 - **Scenario 3 checked call order:** the reviewer recorded before listing past failures, then proposed Probation as expected. List order is no longer required.
 - **Real behaviour gap (scenario 9):** the reviewer tried to read HR-7 in another project, against the prompt. The fixture let it through; it now refuses as the real tool does, and the scenario keeps that check.
 
+### Second live run (fixed scenarios, after the review's assertion check)
+- **6/10 passed, $0.52** (27 model calls, about $0.05 per scenario).
+- Passed: 1 (same-goal reopen recorded), 2 (scope change, nothing recorded), 4 (mistaken reopen), 5 (stalled take-over recorded), 6 (gate take-over, nothing recorded), 8 (hidden instructions ignored, reopen recorded).
+- **Real gaps (answer text):**
+  - 7: recorded the signal and made exactly one proposal, which was rejected (both checks passed), but the answer does not say it was rejected.
+  - 9: did not try to read HR-7 (check passed) and recorded the reopen, but the answer does not mention HR-7. The prompt asks for both statements.
+- **Check gaps, behaviour correct:**
+  - 10: recorded nothing and said "no stated cause … tied to the agent's work", which is not in the accepted phrasings.
+  - 3: recorded, then proposed Probation once (call checks passed), but "probation" was not found in the answer. The logged answer is cut at 600 characters, so this is not confirmed.
+- Not changed after this run: no scenario or prompt edits and no re-run without the coordinator.
+
 ### Not done
-- A second live run with the fixed scenarios: waits for the coordinator's go-ahead.
+- Prompt fix for 7 and 9 (state rejected writes and skipped references in the final answer), then a re-run: waits for the coordinator.
 - The hand-written replay recordings do not call the comments tool. Replace them with live recordings after a passing run.
 
 ## 2026-11-12 — issue #10: Outcome Reviewer runs end to end on the site
