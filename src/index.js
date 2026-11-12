@@ -7,7 +7,7 @@ import * as t from './tenure.js';
 import { demoProject, demoHistory, demoIssues, demoGate, PROJECT_KEY } from './demo.js';
 import { gateKeyFrom } from './lib/gate.js';
 
-import { reviewer, reviewsFor, runBelongsTo, frontDoor } from './agent/index.js';
+import { reviewer, reviewsFor, runBelongsTo, frontDoor, afterStep } from './agent/index.js';
 
 const resolver = new Resolver();
 
@@ -106,7 +106,11 @@ export async function actions(payload, context) {
 }
 
 export const validate = (args) => t.validate(args);
-export const agentStep = (event, context) => reviewer.step(event, context);
+export const agentStep = async (event, context) => {
+  const out = await reviewer.step(event, context);
+  await afterStep((event?.body ?? event)?.runId); // throws on failure, so the queue retries
+  return out;
+};
 export const onIssueEvent = (event) => t.onIssueEvent(event);
 
 

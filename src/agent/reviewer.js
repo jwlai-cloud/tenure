@@ -1,3 +1,5 @@
+import { capFrom } from '../lib/fallback.js';
+
 // The Outcome Reviewer agent (issues #10, #21): config for the shared agent runtime.
 // It investigates one event on an agent's work item and proposes; rules and people decide.
 // Evidence source today is Jira only: work item text and history (ADR 0009).
@@ -33,7 +35,9 @@ export const reviewerConfig = (tools, { canApprove } = {}) => ({
   ...(canApprove ? { canApprove } : {}),
   model: 'claude-sonnet-5',
   budget: { maxSteps: 8, maxTokens: 120_000 },
-  dailyCap: 50,
+  // Model calls per install per day. REVIEWER_DAILY_CAP (a Forge variable) overrides it, e.g. 0 to check
+  // the cap path on the dev site without spending (#8).
+  dailyCap: capFrom(process.env.REVIEWER_DAILY_CAP),
 });
 
 // The goal is all the model sees of the run's input, so it carries the agent's ledger ID.

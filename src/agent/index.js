@@ -10,6 +10,8 @@ import { makeFrontDoor } from './frontdoor.js';
 import { reviewerConfig, reviewGoal } from './reviewer.js';
 import { jira } from '../atlassian.js';
 import * as store from '../store.js';
+import { fallbackFor } from '../lib/fallback.js';
+import { addComment } from '../atlassian.js';
 
 // Approving changes an agent's standing, so only a project admin or a Jira admin may.
 // (On the dev site the project lead and site admin has ADMINISTER but not ADMINISTER_PROJECTS.)
@@ -88,4 +90,32 @@ export async function reviewsFor(issueKey, limit = 2) {
 // A run belongs to a work item if it was started for it. Guards approve/reject by run ID.
 export async function runBelongsTo(issueKey, runId) {
   return Boolean(await kvs.get(runKey(issueKey, runId))) || ((await kvs.get(`reviews:${issueKey}`)) ?? []).includes(runId);
+}
+
+// After each step: a review that ended without an answer falls back to the plain rule (#8).
+// The once-only key is released if the work fails, and the error is rethrown so the queue retries.
+// A retried signal is a no-op: addSignal dedupes the same type, item and time.
+export async function afterStep(runId) {
+  if (!runId) return;
+  const run = await reviewer.get(runId);
+  if (!run || !['stopped', 'failed'].includes(run.status)) return;
+  const verdict = (await reviewer.trace(runId)).find((e) => e.kind === 'tool' && e.tool === 'record_verdict' && e.ok)?.args?.cause ?? null;
+  const f = fallbackFor(run, verdict);
+  if (!f) return;
+  const key = `review-fallback:${runId}`;
+  try {
+    await kvs.set(key, true, { keyPolicy: 'FAIL_IF_EXISTS', ttl: { value: 30, unit: 'DAYS' } });
+  } catch {
+    return; // already done
+  }
+  try {
+    const i = run.input;
+    if (f.signal) {
+      await store.addSignal({ agentId: i.agentId, agentName: i.agentName, workType: i.workType, type: 'reopened', issueKey: i.issueKey, note: `Recorded by rule: ${run.reason ?? 'review ended early'}`, ...(i.eventAt ? { at: i.eventAt } : {}) });
+    }
+    await addComment(api.asApp(), i.issueKey, [[f.comment]]);
+  } catch (e) {
+    await kvs.delete(key).catch(() => {});
+    throw e;
+  }
 }
