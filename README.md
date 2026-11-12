@@ -67,6 +67,7 @@ The Outcome Reviewer has 10 golden scenarios in `evals/scenarios.js`. Tools are 
   ```
 
 - Cost, measured: about **$0.07 per scenario**, $0.67 for all 10 (12 Nov 2026). Ask before a live run.
+- Live evals share the install's model-call counter with real reviews, so a full run can use up the reviewer's daily cap of 50. Run them on the dev site, not where judges test.
 - Pass rate: see `docs/PROGRESS.md` for the latest live run.
 
 ## Where things are

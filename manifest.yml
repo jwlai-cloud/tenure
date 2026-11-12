@@ -134,7 +134,7 @@ modules:
           - { key: end, statusCode: 404, contentType: application/json, body: '{"end":true}' }
   function:
     - key: run-live-eval
-      handler: index.liveEvals
+      handler: live-evals.liveEvals
     - key: agent-step
       handler: index.agentStep
       timeoutSeconds: 300
