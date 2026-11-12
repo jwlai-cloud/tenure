@@ -77,9 +77,3 @@ export async function actions(payload, context) {
 export const validate = (args) => t.validate(args);
 export const onIssueEvent = (event) => t.onIssueEvent(event);
 
-export async function runJob(event) {
-  const body = event.body ?? {};
-  if (body.type === 'run') return void (await t.runTestAgent(body.issueId));
-  console.warn(`unknown job type: ${body.type}`);
-}
-

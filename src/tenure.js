@@ -1,19 +1,13 @@
 // Tenure's Jira-side operations: record lookups, signals from Jira events, the test agent run,
 // the workflow gate and the three MCP tools. Everything here runs in the Jira installation,
 // so it all shares one Forge storage (ADR 0006).
-import { chat } from '@forge/llm';
-import { Queue } from '@forge/events';
-import { createLlm, MODELS } from '@codegeist/llm';
 import { asApp, route, jira, getIssue, addComment, adfText } from './atlassian.js';
-import { addSignal, record, allRecords, getDoneAt, setDoneAt, setRun, getRun, getMeta, setMeta, kvs } from './store.js';
+import { addSignal, record, allRecords, getDoneAt, setDoneAt, setRun, getRun, getMeta, setMeta } from './store.js';
 import { workTypeOf, decide, blocksDone, summary, isReopen } from './lib/score.js';
 import { missionBrief } from './lib/brief.js';
 import { pickAgent, nameId } from './lib/agent.js';
 
 export const TEST_AGENT_NAME = 'Tenure Test Agent';
-const llm = createLlm({ chat, store: kvs, dailyCap: 50 });
-const queue = new Queue({ key: 'tenure-jobs' });
-export const enqueue = (body) => queue.push({ body });
 
 // The issue's assignee field has accountType but no appType. Only the assignable-user
 // search returns appType, so look it up there for app accounts (ADR 0005). Cached per account.
@@ -98,13 +92,16 @@ async function onAssigned(issueId) {
   const isTestAgent = agent.name === TEST_AGENT_NAME;
   if (isTestAgent) await setMeta('testAgent', { accountId: agent.accountId, accountType: agent.accountType, appType: agent.appType });
   const d = decide(rec.level, 'complete', workType);
-  await addComment(asApp(), issue.id, [
+  const paras = [
     [{ text: `Tenure: ${agent.name} is ${rec.level} on ${workType} work.` }],
     [summary(rec, workType)],
     [`Finishing this work item: ${d.decision.replace('_', ' ')}. ${d.reason}`],
     ...(blocksDone(rec.level, workType) ? [['The Tenure gate will block moving this work item to Done while it stays assigned to this agent.']] : []),
-  ]);
-  if (isTestAgent) await enqueue({ type: 'run', issueId: issue.id });
+  ];
+  // The test agent's own work happens in Jira's agent run (Rovo). Tenure only acts on the rule:
+  // finish the work item when allowed, otherwise leave it for a person (ADR 0007).
+  if (isTestAgent) paras.push([await finishTestAgentWork(issue, d)]);
+  await addComment(asApp(), issue.id, paras);
 }
 
 async function onStatus(issueId) {
@@ -129,7 +126,7 @@ async function onStatus(issueId) {
   }
 }
 
-// ---------- Test agent run (async consumer) ----------
+// ---------- Test agent: act on the rule ----------
 
 async function transitionTo(issueId, category) {
   const { transitions = [] } = await jira(asApp(), route`/rest/api/3/issue/${issueId}/transitions`);
@@ -139,53 +136,23 @@ async function transitionTo(issueId, category) {
   return t.to.name;
 }
 
-const RUN_SYSTEM = `You are Tenure Test Agent, a demo AI teammate. Given a Jira work item brief, write the plan you would follow.
-Return only JSON: {"plan": "<two sentences>", "steps": ["<short step>", ...]} with at most 5 steps. Respect every constraint.`;
-
-const validateRun = (o) => {
-  const plan = String(o?.plan ?? '').trim().slice(0, 600);
-  const steps = (Array.isArray(o?.steps) ? o.steps : []).map((s) => String(s).trim().slice(0, 200)).filter(Boolean).slice(0, 5);
-  if (!plan) throw new Error('no plan');
-  return { plan, steps };
-};
-
-export async function runTestAgent(issueId) {
-  const { issue, workType, agent, rec } = await issueRecord(asApp(), issueId);
-  if (agent?.name !== TEST_AGENT_NAME) return;
-  const brief = missionBrief({ issue, text: adfText(issue.description), workType, records: (await allRecords()).filter((r) => r.workType === workType) });
-  const d = decide(rec.level, 'complete', workType);
-  const { value, source } = await llm({
-    model: MODELS.default,
-    system: RUN_SYSTEM,
-    user: JSON.stringify({ goal: brief.goal, constraints: brief.constraints, pastFailures: brief.pastFailures }),
-    validate: validateRun,
-    fallback: () => ({ plan: `Work on "${issue.summary}" following the constraints in the description.`, steps: brief.constraints.slice(0, 3) }),
-  });
-  let moved = null;
+// -> one sentence for the assignment comment. Also stored for the record card.
+async function finishTestAgentWork(issue, d) {
+  let outcome;
   try {
-    moved = await transitionTo(issue.id, 'indeterminate');
+    if (d.decision === 'allowed') {
+      const to = await transitionTo(issue.id, 'done');
+      outcome = to ? `${TEST_AGENT_NAME} finished it and moved it to ${to}.` : `${TEST_AGENT_NAME} found no transition to Done from here.`;
+    } else {
+      const to = await transitionTo(issue.id, 'indeterminate');
+      outcome = `${TEST_AGENT_NAME} ${to ? `moved it to ${to} and ` : ''}left it for a person to review and close.`;
+    }
   } catch (e) {
-    console.warn(`could not start ${issue.key}: ${e.message}`);
+    outcome = `${TEST_AGENT_NAME} tried to move it, but Jira refused: ${e.message.slice(0, 300)}`;
   }
   // Keep runs reported through report_run; only the test agent's own fields change.
-  await setRun(issue.key, { ...((await getRun(issue.key)) ?? {}), by: TEST_AGENT_NAME, plan: value.plan, steps: value.steps, decision: d, source, at: new Date().toISOString() });
-  const paras = [
-    [{ text: `${TEST_AGENT_NAME} picked this up${moved ? ` and moved it to ${moved}` : ''}.` }],
-    [`Plan: ${value.plan}`],
-    ...value.steps.map((s, n) => [`${n + 1}. ${s}`]),
-    [`check_autonomy (complete): ${d.decision}. ${d.reason}`],
-  ];
-  if (d.decision === 'allowed') {
-    try {
-      const to = await transitionTo(issue.id, 'done');
-      paras.push([to ? `Work finished. Moved to ${to}.` : 'No transition to Done found from here.']);
-    } catch (e) {
-      paras.push([`Tried to finish, but Jira refused: ${e.message.slice(0, 300)}`]);
-    }
-  } else {
-    paras.push(['Not finishing it myself. A person needs to review and close this work item.']);
-  }
-  await addComment(asApp(), issue.id, paras);
+  await setRun(issue.key, { ...((await getRun(issue.key)) ?? {}), by: TEST_AGENT_NAME, decision: d, outcome, at: new Date().toISOString() });
+  return outcome;
 }
 
 // ---------- Workflow validator (ADR 0002 layer 2) ----------

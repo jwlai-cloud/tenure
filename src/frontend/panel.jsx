@@ -47,11 +47,10 @@ const App = () => {
         </SectionMessage>
       )}
 
-      {run?.plan && (
+      {run?.outcome && (
         <Stack space="space.050">
           <Heading as="h4">Last test agent run</Heading>
-          <Text>{run.plan}</Text>
-          <Text>check_autonomy: {run.decision?.decision}</Text>
+          <Text>check_autonomy: {run.decision?.decision}. {run.outcome}</Text>
         </Stack>
       )}
 

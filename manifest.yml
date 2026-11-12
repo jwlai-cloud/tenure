@@ -119,10 +119,6 @@ modules:
       events:
         - avi:jira:assigned:issue
         - avi:jira:updated:issue
-  consumer:
-    - key: tenure-job-consumer
-      queue: tenure-jobs
-      function: run-job
   function:
     - key: resolver
       handler: index.handler
@@ -132,9 +128,6 @@ modules:
       handler: index.validate
     - key: on-issue-event
       handler: index.onIssueEvent
-    - key: run-job
-      handler: index.runJob
-      timeoutSeconds: 300
 resources:
   - key: panel-ui
     path: src/frontend/panel.jsx
