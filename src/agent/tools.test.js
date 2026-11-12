@@ -32,7 +32,7 @@ function fakeStore(seed = {}) {
 }
 
 const route = (strings, ...vals) => strings.reduce((out, s, i) => out + s + (vals[i] ?? ''), '');
-const ctx = (extra = {}) => ({ runId: 'r1', callId: 'c1', input: { issueKey: 'TNR-1' }, idempotencyKey: 'r1:c1', cite: (id) => `c1:${id}`, asApp: () => 'app', log() {}, ...extra });
+const ctx = (extra = {}) => ({ runId: 'r1', callId: 'c1', input: { issueKey: 'TNR-1', agentId: 'bot', workType: 'migration' }, idempotencyKey: 'r1:c1', cite: (id) => `c1:${id}`, asApp: () => 'app', log() {}, ...extra });
 const sig = (type, i, issueKey) => ({ type, issueKey, at: `2026-11-0${i}T00:00:00Z` });
 const probation = { 'bot:migration': { agentId: 'bot', agentName: 'Bot', workType: 'migration', signals: [sig('completed', 1, 'T-1'), sig('reverted', 2, 'T-2'), sig('completed', 3, 'T-3'), sig('reverted', 4, 'T-4'), sig('completed', 5, 'T-5')] } };
 
@@ -98,7 +98,7 @@ test('list_past_failures returns bad outcomes only, newest first, cited', async 
 test('record_outcome_signal adds one signal, reads it back, and a retry adds nothing', async () => {
   const store = fakeStore(probation);
   const tool = makeTools({ jira: null, route, store }).recordOutcomeSignal;
-  const args = { agentId: 'bot', workType: 'migration', type: 'reopened', workItem: 'T-5', evidence: 'T-5 moved from Done to In Progress by Lee.' };
+  const args = { agentId: 'bot', workType: 'migration', type: 'reopened', workItem: 'TNR-1', evidence: 'T-5 moved from Done to In Progress by Lee.' };
   const out = await tool.run(args, ctx());
   await tool.run(args, ctx()); // same idempotencyKey
   assert.equal(store.recs['bot:migration'].signals.length, 6);
@@ -151,11 +151,20 @@ test('an agent-written signal does not end an approved level; a retry does not r
   const tools = makeTools({ jira: null, route, store });
   const args = { agentId: 'bot', workType: 'migration', level: 'Supervised', reason: 'Spec problems.' };
   await tools.proposeLevelChange.run(args, ctx());
-  await tools.recordOutcomeSignal.run({ agentId: 'bot', workType: 'migration', type: 'reverted', workItem: 'T-8', evidence: 'x' }, ctx({ idempotencyKey: 'r1:c2' }));
+  await tools.recordOutcomeSignal.run({ agentId: 'bot', workType: 'migration', type: 'reverted', workItem: 'TNR-1', evidence: 'x' }, ctx({ idempotencyKey: 'r1:c2' }));
   store.recs['bot:migration'].signals.at(-1).at = '2026-11-14T00:00:00Z';
   assert.equal((await store.record('bot', 'migration')).level, 'Supervised');
   // An observed signal ends it; the retried approval (same key) must not bring it back.
   await store.addSignal({ agentId: 'bot', workType: 'migration', type: 'reopened', issueKey: 'T-9', at: '2026-11-15T00:00:00Z' });
   await tools.proposeLevelChange.run(args, ctx());
   assert.equal((await store.record('bot', 'migration')).level, 'Probation');
+});
+
+test('write tools refuse another agent, work type or work item', async () => {
+  const tools = makeTools({ jira: null, route, store: fakeStore(probation) });
+  const base = { agentId: 'bot', workType: 'migration', type: 'reopened', workItem: 'TNR-1', evidence: 'x' };
+  await assert.rejects(tools.recordOutcomeSignal.run({ ...base, agentId: 'other' }, ctx()), /this run's agent/);
+  await assert.rejects(tools.recordOutcomeSignal.run({ ...base, workType: 'docs' }, ctx()), /this run's work type/);
+  await assert.rejects(tools.recordOutcomeSignal.run({ ...base, workItem: 'TNR-2' }, ctx()), /this run's work item/);
+  await assert.rejects(tools.proposeLevelChange.run({ agentId: 'other', workType: 'migration', level: 'Trusted', reason: 'x' }, ctx()), /this run's agent/);
 });

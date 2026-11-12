@@ -15,10 +15,15 @@ const App = () => {
   useEffect(() => void load(), []);
 
   // Poll while a review is working.
+  // Stops after about 2 minutes; a failed poll keeps what is shown.
   const working = (state?.reviews ?? []).some((v) => ['queued', 'running'].includes(v.status));
   useEffect(() => {
     if (!working) return undefined;
-    const timer = setInterval(load, 4000);
+    let polls = 0;
+    const timer = setInterval(() => {
+      if (++polls > 30) return clearInterval(timer);
+      invoke('getPanel').then(setState).catch(() => {});
+    }, 4000);
     return () => clearInterval(timer);
   }, [working]);
 

@@ -77,11 +77,13 @@ export async function onIssueEvent(event) {
   const issueId = event.issue?.id;
   if (!issueId) return;
   const items = event.changelog?.items ?? [];
+  const statusChanged = items.some((i) => fieldOf(i) === 'status');
   if (event.eventType === 'avi:jira:assigned:issue') {
     await onAssigned(issueId);
-    await onTakenOver(issueId, items.find((i) => fieldOf(i) === 'assignee'));
+    // "Reopen and assign to me" in one edit is one cause: review it once, as a reopen.
+    if (!statusChanged) await onTakenOver(issueId, items.find((i) => fieldOf(i) === 'assignee'), event.changelog?.id);
   }
-  if (items.some((i) => fieldOf(i) === 'status')) await onStatus(issueId);
+  if (statusChanged) await onStatus(issueId);
 }
 
 async function onAssigned(issueId) {
@@ -123,12 +125,10 @@ async function onStatus(issueId) {
     if (!isReopen({ fromCategory: 'done', toCategory: issue.statusCategory, doneAt: done.at, now })) return;
     // The Outcome Reviewer decides whether the reopen was the agent's doing (ADR 0009).
     // If a run cannot start (daily cap, model down), fall back to the plain rule.
+    // One review per reopen: `done.at` identifies it, so a second delivery of the event starts nothing.
+    let started;
     try {
-      await startReview({ issueKey: issue.key, agentId: done.agentId, agentName: done.agentName, workType: done.workType, event: 'reopened' });
-      await addComment(asApp(), issue.id, [
-        [{ text: `Tenure is reviewing this reopen of ${done.agentName}'s work.` }],
-        ['The Outcome Reviewer reads the history, decides whether it was the agent\'s doing, and proposes what to record. A project admin approves it in the Tenure panel on this work item.'],
-      ]);
+      started = await startReview({ issueKey: issue.key, agentId: done.agentId, agentName: done.agentName, workType: done.workType, event: 'reopened' }, `reopened:${done.at}`);
     } catch (e) {
       console.warn(`review could not start for ${issue.key}, recording by rule: ${e.message}`);
       await addSignal({ agentId: done.agentId, agentName: done.agentName, workType: done.workType, type: 'reopened', issueKey: issue.key, note: `Reopened to ${issue.status}` });
@@ -137,20 +137,33 @@ async function onStatus(issueId) {
         [{ text: `Tenure recorded a reopen against ${done.agentName}.` }],
         [`Reopened within 14 days of Done. ${summary(rec, done.workType)}`],
       ]);
+      return;
+    }
+    if (!started) return; // duplicate delivery
+    try {
+      await addComment(asApp(), issue.id, [
+        [{ text: `Tenure is reviewing this reopen of ${done.agentName}'s work.` }],
+        ['The Outcome Reviewer reads the history, decides whether it was the agent\'s doing, and proposes what to record. A project admin or Jira admin approves it in the Tenure panel on this work item.'],
+      ]);
+    } catch (e) {
+      console.warn(`could not comment on ${issue.key}: ${e.message}`); // the review runs anyway
     }
   }
 }
 
 // A person took a work item over from an agent Tenure knows: start a review (ADR 0009).
 // `item` is the assignee entry of the event's changelog; its from/to are account IDs.
-async function onTakenOver(issueId, item) {
+// Uses the event's `to`, not the current assignee, which may have changed again since.
+async function onTakenOver(issueId, item, changelogId) {
   const fromId = item?.from;
-  if (!fromId || (await getMeta(`appType:${fromId}`)) !== 'agent') return;
-  const issue = await getIssueWithAgent(asApp(), issueId);
-  if (!issue.assignee || issue.assignee.isAgent || issue.assignee.accountType !== 'atlassian') return; // unassigned or agent to agent
+  const toId = item?.to;
+  if (!fromId || !toId || (await getMeta(`appType:${fromId}`)) !== 'agent') return; // unassign: no take-over
   try {
+    const to = await getUser(asApp(), toId);
+    if (to.accountType !== 'atlassian') return; // agent to agent, or to an app
+    const issue = await getIssue(asApp(), issueId);
     const agentName = (await getUser(asApp(), fromId)).name ?? fromId;
-    await startReview({ issueKey: issue.key, agentId: fromId, agentName, workType: workTypeOf(issue), event: 'taken_over' });
+    await startReview({ issueKey: issue.key, agentId: fromId, agentName, workType: workTypeOf(issue), event: 'taken_over' }, `taken_over:${changelogId ?? `${fromId}>${toId}`}`);
   } catch (e) {
     console.warn(`take-over review could not start for ${issue.key}: ${e.message}`); // no rule fallback: a take-over alone proves nothing
   }
