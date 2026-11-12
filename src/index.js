@@ -108,7 +108,7 @@ export async function actions(payload, context) {
 export const validate = (args) => t.validate(args);
 export const agentStep = async (event, context) => {
   const out = await reviewer.step(event, context);
-  await afterStep(event?.body?.runId).catch((e) => console.error(`review fallback failed: ${e.message}`));
+  await afterStep((event?.body ?? event)?.runId); // throws on failure, so the queue retries
   return out;
 };
 export const onIssueEvent = (event) => t.onIssueEvent(event);

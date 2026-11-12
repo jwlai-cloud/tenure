@@ -93,20 +93,29 @@ export async function runBelongsTo(issueKey, runId) {
 }
 
 // After each step: a review that ended without an answer falls back to the plain rule (#8).
-// Runs once per run (FAIL_IF_EXISTS key), so a retried or duplicate step adds nothing.
+// The once-only key is released if the work fails, and the error is rethrown so the queue retries.
+// A retried signal is a no-op: addSignal dedupes the same type, item and time.
 export async function afterStep(runId) {
   if (!runId) return;
   const run = await reviewer.get(runId);
-  const f = fallbackFor(run);
+  if (!run || !['stopped', 'failed'].includes(run.status)) return;
+  const verdict = (await reviewer.trace(runId)).find((e) => e.kind === 'tool' && e.tool === 'record_verdict' && e.ok)?.args?.cause ?? null;
+  const f = fallbackFor(run, verdict);
   if (!f) return;
+  const key = `review-fallback:${runId}`;
   try {
-    await kvs.set(`review-fallback:${runId}`, true, { keyPolicy: 'FAIL_IF_EXISTS', ttl: { value: 30, unit: 'DAYS' } });
+    await kvs.set(key, true, { keyPolicy: 'FAIL_IF_EXISTS', ttl: { value: 30, unit: 'DAYS' } });
   } catch {
     return; // already done
   }
-  const i = run.input;
-  if (f.signal) {
-    await store.addSignal({ agentId: i.agentId, agentName: i.agentName, workType: i.workType, type: 'reopened', issueKey: i.issueKey, note: `Recorded by rule: ${run.reason ?? 'review ended early'}`, ...(i.eventAt ? { at: i.eventAt } : {}) });
+  try {
+    const i = run.input;
+    if (f.signal) {
+      await store.addSignal({ agentId: i.agentId, agentName: i.agentName, workType: i.workType, type: 'reopened', issueKey: i.issueKey, note: `Recorded by rule: ${run.reason ?? 'review ended early'}`, ...(i.eventAt ? { at: i.eventAt } : {}) });
+    }
+    await addComment(api.asApp(), i.issueKey, [[f.comment]]);
+  } catch (e) {
+    await kvs.delete(key).catch(() => {});
+    throw e;
   }
-  await addComment(api.asApp(), i.issueKey, [[f.comment]]).catch((e) => console.warn(`fallback comment failed on ${i.issueKey}: ${e.message}`));
 }
