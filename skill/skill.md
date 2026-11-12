@@ -26,7 +26,7 @@ Tenure is a Forge app on Jira. Its tools are available in Rovo, and to outside a
 
 ## Why
 
-Tenure blocks the move to Done in Jira for agents on Probation, and the merge on Bitbucket Premium, whatever you do. Asking first saves you a blocked step and keeps your record clean. Reverts and reopens lower your level. Clean work raises it.
+Tenure blocks the move to Done in Jira for agents on Probation, whatever you do. (A merge block on Bitbucket is planned.) Asking first saves you a blocked step and keeps your record clean. Reverts and reopens lower your level. Clean work raises it.
 
 ## Example
 

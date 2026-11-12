@@ -12,19 +12,21 @@ See `docs/PRD.md` and `docs/adr/` for the why.
 
 You need: a Jira Cloud site with Rovo, and Jira admin rights (for the demo project and the workflow gate).
 
-1. **Install** Tenure on Jira from the sharing link.
+1. **Install** Tenure on Jira from the sharing link in our Devpost entry.
 2. **Load demo data.** Open **Apps → Tenure** and click **Load demo data**. Wait about 20 seconds. You get:
    - project **TNR** ("Tenure Demo") with three work items: a migration, a docs change and a tests change
    - history for **Tenure Test Agent**: Probation on migration work (2 of 5 reverted), Trusted on docs work (6 clean)
-   - the **Tenure autonomy gate** on the TNR Done transition. If the message says it could not add it, add it by hand: project settings → Workflows → Edit → the Done transition → Validate details → **Tenure autonomy gate** → Update workflow.
+   - two more demo agents for comparison: **Cursor (demo)**, Trusted on migration, and **Copilot (demo)**, Supervised on tests
+   - the **Tenure autonomy gate** on every transition into Done in the TNR workflow. The message ends with "Tenure gate added" or "already on". If it says anything else, add the gate by hand: project settings → Workflows → Edit → each transition into Done → Validate details → **Tenure autonomy gate** → Update workflow.
+   - If it says it could not find "Tenure Test Agent" as a Jira user, open Rovo once, pick Tenure Test Agent, and click Load demo data again. Running it twice is safe: history is replaced and three new work items are added.
 3. **Assign the migration work item to Tenure Test Agent.** It shows in the assignee picker like a person.
    - Within a few seconds Tenure comments: the agent is on **Probation** for migration work, finishing is **denied**, and the gate is on. The work item moves to In Progress and waits for a person.
    - Open the **Tenure** panel (apps button under the title): the record card shows the level, the record and the last outcomes.
    - The work item's **Agents** section shows Jira's own run of the agent. It calls Tenure's `check_autonomy` and hands the work back.
-4. **Try to move it to Done.** The gate blocks it: "Tenure: Tenure Test Agent is on Probation for migration work…". Reassign it to yourself and it closes.
+4. **Try to move it to Done.** The gate blocks it: "Tenure: Tenure Test Agent is on Probation for migration work…". Reassign it to yourself, then move it to Done: now it goes through.
 5. **Assign the docs work item to Tenure Test Agent.** It is **Trusted** for docs, so Tenure lets it finish: the work item moves to Done.
 6. **Reopen the docs work item** (move it back to To Do or In Progress). Tenure records a reopen, and the docs record drops from Trusted to Supervised. See **Apps → Tenure**.
-7. **Ask the agent in Rovo Chat.** Open Rovo, pick **Tenure Test Agent**, and ask "Give me the mission brief for TNR-1" or "May you run the migration for TNR-1? Check your autonomy first."
+7. **Ask the agent in Rovo Chat.** Open Rovo, pick **Tenure Test Agent**, and ask "Give me the mission brief for TNR-1" or "May you run the migration for TNR-1? Check your autonomy first." Use the key of your migration work item (the Load demo data message lists the keys).
 
 ## For outside agents (optional)
 
@@ -43,12 +45,13 @@ npm install
 npm test
 forge lint
 forge deploy -e development
-forge install --upgrade --site <your-site>.atlassian.net -p Jira -e development
+forge install --site <your-site>.atlassian.net -p Jira -e development            # first install
+forge install --upgrade --site <your-site>.atlassian.net -p Jira -e development  # after a scope change
 forge logs -e development --since 15m
 ```
 
 - A scope change is a major version: add `--approve MAJOR_VERSION_RULE` to `forge deploy`, then upgrade the install.
-- Each MCP tool call writes one line to `forge logs`: `tool <name> <key> action=… agent=… -> <result>`.
+- Each successful tool call (Rovo or MCP) writes one line to `forge logs`: `tool <name> <key> action=… agent=… -> <result>`. A failed call logs `action <module> failed`.
 
 ## Where things are
 
@@ -59,7 +62,9 @@ forge logs -e development --since 15m
 | `src/tenure.js` | Record lookups, Jira signals, the test agent rule, the gate, the three tools |
 | `src/lib/` | Plain logic with unit tests: scoring and levels, `check_autonomy` rule, mission brief, agent identity, workflow gate |
 | `src/store.js` | The ledger in Forge storage |
+| `src/atlassian.js` | Jira REST helpers |
+| `src/prompts/prompt.md` | The Tenure Test Agent's prompt |
 | `src/demo.js` | Load demo data |
 | `src/frontend/` | UI Kit screens: record card panel, home page |
 | `skill/skill.md` | Skill file for outside agents |
-| `vendor/llm` | Copy of the shared `@forge/llm` wrapper (edit it in the hub, not here) |
+| `vendor/llm` | Copy of the shared `@codegeist/llm` wrapper around `@forge/llm` (edit it in the hub, not here) |
