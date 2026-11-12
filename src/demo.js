@@ -96,13 +96,23 @@ export async function demoGate({ gateKey }) {
   const names = [...new Set([scheme?.defaultWorkflow, ...Object.values(scheme?.issueTypeMappings ?? {})].filter(Boolean))];
   if (!names.length) throw new Error(`No workflow found for project ${PROJECT_KEY}.`);
   const found = await jira(user, route`/rest/api/3/workflows?expand=values.transitions`, { body: { workflowNames: names } });
-  const { workflows, changed } = addGate(found, gateKey);
-  if (!changed) return { workflows: names, added: 0 };
-  await jira(user, route`/rest/api/3/workflows/update`, {
-    body: {
-      statuses: found.statuses.map(({ id, name, statusCategory, statusReference, description }) => ({ id, name, statusCategory, statusReference, description })),
-      workflows,
-    },
-  });
-  return { workflows: names, added: changed };
+  // Only touch workflows that this project alone uses: the gate must not land on other projects.
+  const own = [];
+  const skipped = [];
+  for (const w of (found.workflows ?? []).filter((x) => names.includes(x.name))) {
+    const usage = await jira(user, route`/rest/api/3/workflow/${w.id}/projectUsages`).catch(() => null);
+    const ids = usage?.projects?.values?.map((p) => String(p.id));
+    if (ids && ids.every((id) => id === String(project.id))) own.push(w);
+    else skipped.push(w.name);
+  }
+  const { workflows, changed, doneTransitions } = addGate({ statuses: found.statuses, workflows: own }, gateKey);
+  if (changed) {
+    await jira(user, route`/rest/api/3/workflows/update`, {
+      body: {
+        statuses: found.statuses.map(({ id, name, statusCategory, statusReference, description }) => ({ id, name, statusCategory, statusReference, description })),
+        workflows,
+      },
+    });
+  }
+  return { workflows: own.map((w) => w.name), skipped, added: changed, doneTransitions };
 }

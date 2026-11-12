@@ -30,3 +30,9 @@ test('running twice adds nothing', () => {
 test('gate key from another module localId', () => {
   assert.equal(gateKeyFrom('ari:cloud:ecosystem::extension/app/env/static/tenure-home'), KEY);
 });
+
+test('counts Done transitions even when nothing changes', () => {
+  const once = addGate(input(), KEY);
+  assert.equal(addGate({ statuses: input().statuses, workflows: once.workflows }, KEY).doneTransitions, 1);
+  assert.equal(addGate({ statuses: [], workflows: input().workflows }, KEY).doneTransitions, 0);
+});

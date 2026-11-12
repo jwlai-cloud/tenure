@@ -10,6 +10,7 @@ export const gateKeyFrom = (localId) => String(localId ?? '').replace(/\/static\
 export function addGate({ statuses = [], workflows = [] }, gateKey, uuid = randomUUID) {
   const done = new Set(statuses.filter((s) => s.statusCategory === 'DONE').map((s) => s.statusReference));
   let changed = 0;
+  let doneTransitions = 0;
   const out = workflows.map((w) => ({
     id: w.id,
     name: w.name,
@@ -19,10 +20,12 @@ export function addGate({ statuses = [], workflows = [] }, gateKey, uuid = rando
     statuses: w.statuses,
     transitions: w.transitions.map((t) => {
       const validators = t.validators ?? [];
-      if (!done.has(t.toStatusReference) || validators.some((v) => v.parameters?.key === gateKey)) return t;
+      if (!done.has(t.toStatusReference)) return t;
+      doneTransitions++;
+      if (validators.some((v) => v.parameters?.key === gateKey)) return t;
       changed++;
       return { ...t, validators: [...validators, { ruleKey: RULE_KEY, parameters: { key: gateKey, config: '', id: uuid() } }] };
     }),
   }));
-  return { workflows: out, changed };
+  return { workflows: out, changed, doneTransitions };
 }

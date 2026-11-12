@@ -24,7 +24,11 @@ const App = () => {
       let gate;
       try {
         const g = await invoke('demoGate');
-        gate = g.added ? 'Tenure gate added to the Done transition.' : 'Tenure gate already on the Done transition.';
+        const manual = 'Add it by hand: project settings, Workflows, Done transition, Validate details, Tenure autonomy gate.';
+        if (g.added) gate = 'Tenure gate added to the Done transition.';
+        else if (g.doneTransitions) gate = 'Tenure gate already on the Done transition.';
+        else if (g.skipped?.length) gate = `The project's workflow is shared with other projects, so Tenure did not change it. ${manual}`;
+        else gate = `No transition into Done found. ${manual}`;
       } catch (e) {
         // Not fatal: the rest of the demo works; the gate can be added by hand (README).
         gate = `Could not add the Tenure gate (${e.message ?? e}). Add it by hand: project settings, Workflows, Done transition, Validate details, Tenure autonomy gate.`;

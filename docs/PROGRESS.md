@@ -17,9 +17,11 @@
 - Clicked Load demo data. It said "Tenure gate added to the Done transition" and created TNR-5 to TNR-7.
 - The workflow has `Done: forge:expression-validator`. Moving TNR-1 to Done returned 400 with the Tenure message.
 
+- After the review fixes, a second run said "Tenure gate already on the Done transition" (TNR-8 to TNR-10 created).
+- The step only changes workflows that the TNR project alone uses (`GET /rest/api/3/workflow/{id}/projectUsages`). A shared workflow is left alone, and the manual steps are shown instead.
+
 ### Not checked
-- A second run reporting "already on the Done transition". The unit test covers it; I did not run it on the site, to avoid three more demo work items.
-- A non-admin user, and a team-managed project.
+- A non-admin user, a shared workflow, and a team-managed project.
 
 ## 2026-11-12 — issue #20: check_autonomy scores the calling agent
 
