@@ -72,6 +72,24 @@ export function makeTools({ jira, route, store }) {
     },
   };
 
+  const getWorkItemComments = {
+    name: 'get_work_item_comments',
+    description: 'Read the latest comments on one Jira work item, newest first: who wrote what, and when. People often say here why they reopened or took over work.',
+    effect: 'read',
+    schema: { type: 'object', properties: { key: KEY }, required: ['key'], additionalProperties: false },
+    async run({ key }, ctx) {
+      inScope(key, ctx);
+      const page = await jira(ctx.asApp(), route`/rest/api/3/issue/${key}/comment?orderBy=-created&maxResults=20`);
+      const comments = (page.comments ?? []).map((c) => ({
+        at: c.created,
+        by: c.author?.displayName ?? null,
+        byApp: c.author?.accountType === 'app', // Tenure's own comments and other bots
+        text: trim(adfText(c.body).trim(), 800),
+      }));
+      return { cite: ctx.cite(key), key, comments };
+    },
+  };
+
   const getAgentRecord = {
     name: 'get_agent_record',
     description: "Read one agent's Tenure record for a work type: level, the level the numbers alone give, summary and the latest outcome signals.",
@@ -85,6 +103,7 @@ export function makeTools({ jira, route, store }) {
     async run({ agentId, workType }, ctx) {
       const r = await store.record(agentId, workType);
       return {
+        cite: ctx.cite(`record:${workType}`), // cite this when you state the agent's level or record
         agentId,
         agentName: r.agentName ?? null,
         workType,
@@ -109,7 +128,7 @@ export function makeTools({ jira, route, store }) {
         .sort((a, b) => String(b.at).localeCompare(String(a.at)))
         .slice(0, 15)
         .map((s) => ({ ...(s.issueKey ? { cite: ctx.cite(s.issueKey) } : {}), agentId: s.agentId, agent: s.agent, outcome: s.type, workItem: s.issueKey ?? null, note: trim(s.note, 300), at: s.at }));
-      return { workType, failures };
+      return { cite: ctx.cite(`failures:${workType}`), workType, failures };
     },
   };
 
@@ -162,5 +181,5 @@ export function makeTools({ jira, route, store }) {
     },
   };
 
-  return { getWorkItem, getWorkItemHistory, getAgentRecord, listPastFailures, recordOutcomeSignal, proposeLevelChange };
+  return { getWorkItem, getWorkItemHistory, getWorkItemComments, getAgentRecord, listPastFailures, recordOutcomeSignal, proposeLevelChange };
 }

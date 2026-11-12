@@ -71,6 +71,24 @@ test('get_work_item_history keeps only status and assignee changes', async () =>
   assert.deepEqual(out.changes, [{ at: 't1', by: 'Lee', field: 'status', from: 'Done', to: 'In Progress' }]);
 });
 
+test('get_work_item_comments returns text, author and whether an app wrote it, scoped to the run', async () => {
+  const jira = async (_c, path) => {
+    assert.match(path, /\/issue\/TNR-1\/comment\?orderBy=-created/);
+    return { comments: [{ created: 't2', author: { displayName: 'Lee', accountType: 'atlassian' }, body: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Reopening: env section still says Node 18.' }] }] } }, { created: 't1', author: { displayName: 'tenure', accountType: 'app' }, body: { type: 'doc', content: [] } }] };
+  };
+  const tools = makeTools({ jira, route, store: fakeStore() });
+  const out = await tools.getWorkItemComments.run({ key: 'TNR-1' }, ctx());
+  assert.deepEqual(out.comments.map((c) => [c.by, c.byApp, c.text]), [['Lee', false, 'Reopening: env section still says Node 18.'], ['tenure', true, '']]);
+  assert.equal(out.cite, 'c1:TNR-1');
+  await assert.rejects(tools.getWorkItemComments.run({ key: 'HR-1' }, ctx()), /outside this run/);
+});
+
+test('record and failure lists can be cited even when empty', async () => {
+  const tools = makeTools({ jira: null, route, store: fakeStore() });
+  assert.equal((await tools.getAgentRecord.run({ agentId: 'x', workType: 'docs' }, ctx())).cite, 'c1:record:docs');
+  assert.equal((await tools.listPastFailures.run({ workType: 'docs' }, ctx())).cite, 'c1:failures:docs');
+});
+
 test('list_past_failures returns bad outcomes only, newest first, cited', async () => {
   const out = await makeTools({ jira: null, route, store: fakeStore(probation) }).listPastFailures.run({ workType: 'migration' }, ctx());
   assert.deepEqual(out.failures.map((f) => f.workItem), ['T-4', 'T-2']);
