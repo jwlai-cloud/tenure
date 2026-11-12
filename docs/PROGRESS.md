@@ -16,10 +16,14 @@
   - Proposed `record_outcome_signal` (reopened), with evidence quoting the comment and the task.
   - First Approve was refused: I have ADMINISTER but not ADMINISTER_PROJECTS on TNR. Fixed: Jira admins may approve too.
   - Approved in the panel. The timeline shows "Approved by", "Changed" and "Read back: 1 reopened of 9 docs outcomes. Supervised." Logs: `approved: true`, `record_outcome_signal ok`, status `done`, about $0.09.
-- Model spend today: 2 runs, about $0.17.
+- **Run 3** (TNR-8 taken over, after the review fixes): failed before any model call. The runtime's first queue push returned `400 Bad Request`. Jira also delivered the trigger twice: the second delivery hit the once-only key ("review already started"), so the duplicate guard works. The failed start no longer keeps its once-only key.
+- **Run 4** (TNR-8 assigned to the agent again, then taken over by me): read the work item, history, comments and record. Answer: "reassigned … because the agent is on Probation for migration and Tenure's gate blocked it … the agent correctly left the item In Progress for human review". Recorded nothing, as scenario 6 expects. About $0.03.
+- Model spend today: 3 runs that called the model, about $0.20.
+
+### Open
+- The one-off `400 Bad Request` on the first queue push (run 3). The next push worked. Reported to the coordinator for the runtime session.
 
 ### Not checked
-- A take-over run on the site.
 - A `propose_level_change` approval on the site.
 - The final answer text of run 2: the panel was still loading when I read it. The logs show the run finished.
 - A rejection on the site (covered by scenario 7 in replay).
