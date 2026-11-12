@@ -9,10 +9,11 @@ Levels were computed only from signals (`lib/score.js`). The Outcome Reviewer (s
 
 ## Decision
 
-- Each agent and work type record can hold one `levelOverride: { level, reason, by, at }`.
+- Each agent and work type can have one approved level, `{ level, reason, by, id, at }`, stored under its own key (`ovr:<agent>:<type>`) so it never races with signal writes.
 - It is written only by the `propose_level_change` tool, which is a `write` tool, so the runtime's approval gate runs first.
 - `record()` returns the override as `level` and keeps the numbers' answer as `computedLevel`.
-- The override ends when a signal newer than it arrives. From then on the computed level applies again.
+- The override ends when a newer outcome **observed in Jira** arrives. From then on the computed level applies again. Signals written by an agent (`source: agent`) do not end it, so an agent cannot clear a lead's decision.
+- `id` is the tool call's idempotency key. A retried call with the same key changes nothing.
 - The gate and `check_autonomy` read `level`, so an approved change takes effect in both at once.
 
 ## Alternatives considered

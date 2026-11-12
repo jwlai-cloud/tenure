@@ -100,11 +100,13 @@ export function isReopen({ fromCategory, toCategory, doneAt, now }) {
 }
 
 // A lead-approved level (from an Outcome Reviewer proposal) wins over the computed one,
-// until a newer signal arrives after it. Then the numbers speak again.
+// until a newer observed signal arrives after it. Then the numbers speak again.
 // ponytail: "any newer signal clears it" is the simplest expiry. Add a hold period if leads ask.
 export function effectiveLevel(computed, override, signals = []) {
   if (!override || !LEVELS.includes(override.level)) return { ...computed, computedLevel: computed.level };
-  const newer = signals.some((x) => String(x.at) > String(override.at));
+  // Only outcomes observed in Jira end an approved level. A signal an agent wrote does not:
+  // otherwise an agent could clear a lead's decision on its own.
+  const newer = signals.some((x) => x.source !== 'agent' && String(x.at) > String(override.at));
   if (newer) return { ...computed, computedLevel: computed.level };
   return { ...computed, level: override.level, computedLevel: computed.level, approvedBy: override.by ?? null };
 }

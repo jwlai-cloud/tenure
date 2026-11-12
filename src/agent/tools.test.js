@@ -6,31 +6,33 @@ import { score, effectiveLevel } from '../lib/score.js';
 // In-memory ledger with the same shape as src/store.js.
 function fakeStore(seed = {}) {
   const recs = structuredClone(seed);
+  const ovr = {};
   const k = (a, w) => `${a}:${w}`;
   const record = async (agentId, workType) => {
     const r = recs[k(agentId, workType)] ?? { agentId, workType, signals: [] };
-    return { ...r, ...effectiveLevel(score(r.signals), r.levelOverride, r.signals) };
+    return { ...r, ...effectiveLevel(score(r.signals), ovr[k(agentId, workType)], r.signals) };
   };
   return {
     recs,
+    ovr,
     record,
     allRecords: async () => Promise.all(Object.values(recs).map((r) => record(r.agentId, r.workType))),
-    addSignal: async ({ agentId, agentName, workType, type, issueKey, note, id, evidence, at = '2026-11-12T00:00:00Z' }) => {
+    addSignal: async ({ agentId, agentName, workType, type, issueKey, note, id, evidence, source, at = '2026-11-12T00:00:00Z' }) => {
       const r = (recs[k(agentId, workType)] ??= { agentId, agentName, workType, signals: [] });
       if (id && r.signals.some((s) => s.id === id)) return r;
-      r.signals.push({ type, issueKey, note, at, id, evidence });
+      r.signals.push({ type, issueKey, note, at, id, evidence, source });
       return r;
     },
     setLevelOverride: async (agentId, workType, o) => {
-      const r = (recs[k(agentId, workType)] ??= { agentId, workType, signals: [] });
-      r.levelOverride = { at: '2026-11-13T00:00:00Z', ...o };
+      const key = k(agentId, workType);
+      if (!(o.id && ovr[key]?.id === o.id)) ovr[key] = { at: '2026-11-13T00:00:00Z', ...o };
       return record(agentId, workType);
     },
   };
 }
 
 const route = (strings, ...vals) => strings.reduce((out, s, i) => out + s + (vals[i] ?? ''), '');
-const ctx = (extra = {}) => ({ runId: 'r1', callId: 'c1', input: {}, idempotencyKey: 'r1:c1', cite: (id) => `c1:${id}`, asApp: () => 'app', log() {}, ...extra });
+const ctx = (extra = {}) => ({ runId: 'r1', callId: 'c1', input: { issueKey: 'TNR-1' }, idempotencyKey: 'r1:c1', cite: (id) => `c1:${id}`, asApp: () => 'app', log() {}, ...extra });
 const sig = (type, i, issueKey) => ({ type, issueKey, at: `2026-11-0${i}T00:00:00Z` });
 const probation = { 'bot:migration': { agentId: 'bot', agentName: 'Bot', workType: 'migration', signals: [sig('completed', 1, 'T-1'), sig('reverted', 2, 'T-2'), sig('completed', 3, 'T-3'), sig('reverted', 4, 'T-4'), sig('completed', 5, 'T-5')] } };
 
@@ -101,5 +103,40 @@ test('propose_level_change to the current level changes nothing', async () => {
   const store = fakeStore(probation);
   const out = await makeTools({ jira: null, route, store }).proposeLevelChange.run({ agentId: 'bot', workType: 'migration', level: 'Probation', reason: 'x' }, ctx());
   assert.equal(out.changed, false);
-  assert.equal(store.recs['bot:migration'].levelOverride, undefined);
+  assert.equal(store.ovr['bot:migration'], undefined);
+});
+
+test('work item tools refuse keys outside the run\'s project', async () => {
+  const tools = makeTools({ jira: async () => assert.fail('must not call Jira'), route, store: fakeStore() });
+  await assert.rejects(tools.getWorkItem.run({ key: 'SECRET-1' }, ctx()), /outside this run/);
+  await assert.rejects(tools.getWorkItemHistory.run({ key: 'SECRET-1' }, ctx()), /outside this run/);
+  await assert.rejects(tools.getWorkItem.run({ key: 'TNR-2' }, ctx({ input: {} })), /outside this run/);
+});
+
+test('history reads the last page when there are more than 100 changes', async () => {
+  const paths = [];
+  const jira = async (_c, path) => {
+    paths.push(path);
+    return path.includes('startAt=150')
+      ? { isLast: true, total: 250, values: [{ created: 'new', items: [{ field: 'status', fromString: 'Done', toString: 'To Do' }] }] }
+      : { isLast: false, total: 250, values: [{ created: 'old', items: [{ field: 'status', toString: 'Done' }] }] };
+  };
+  const out = await makeTools({ jira, route, store: fakeStore() }).getWorkItemHistory.run({ key: 'TNR-1' }, ctx());
+  assert.equal(paths.length, 2);
+  assert.equal(out.changes[0].at, 'new');
+  assert.equal(out.earlierChangesOmitted, true);
+});
+
+test('an agent-written signal does not end an approved level; a retry does not re-apply it', async () => {
+  const store = fakeStore(probation);
+  const tools = makeTools({ jira: null, route, store });
+  const args = { agentId: 'bot', workType: 'migration', level: 'Supervised', reason: 'Spec problems.' };
+  await tools.proposeLevelChange.run(args, ctx());
+  await tools.recordOutcomeSignal.run({ agentId: 'bot', workType: 'migration', type: 'reverted', workItem: 'T-8', evidence: 'x' }, ctx({ idempotencyKey: 'r1:c2' }));
+  store.recs['bot:migration'].signals.at(-1).at = '2026-11-14T00:00:00Z';
+  assert.equal((await store.record('bot', 'migration')).level, 'Supervised');
+  // An observed signal ends it; the retried approval (same key) must not bring it back.
+  await store.addSignal({ agentId: 'bot', workType: 'migration', type: 'reopened', issueKey: 'T-9', at: '2026-11-15T00:00:00Z' });
+  await tools.proposeLevelChange.run(args, ctx());
+  assert.equal((await store.record('bot', 'migration')).level, 'Probation');
 });

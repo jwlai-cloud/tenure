@@ -9,6 +9,12 @@ import { WEIGHTS, LEVELS, workTypeOf, summary } from '../lib/score.js';
 
 const BAD = Object.keys(WEIGHTS).filter((t) => WEIGHTS[t] < 0);
 const KEY = { type: 'string', pattern: '^[A-Z][A-Z0-9_]+-\\d+$', description: 'Jira work item key, e.g. TNR-3' };
+// Tools read as the app, so keep them to the project the run is about: a model steered by
+// text in a work item must not read another project's items for the person who started the run.
+function inScope(key, ctx) {
+  const project = String(ctx.input?.issueKey ?? ctx.input?.projectKey ?? '').split('-')[0];
+  if (!project || String(key).split('-')[0] !== project) throw new Error(`${key} is outside this run's project${project ? ` (${project})` : ''}.`);
+}
 const trim = (s, n) => (String(s ?? '').length > n ? `${String(s).slice(0, n)}…` : String(s ?? ''));
 
 // ADF -> plain text.
@@ -26,6 +32,7 @@ export function makeTools({ jira, route, store }) {
     effect: 'read',
     schema: { type: 'object', properties: { key: KEY }, required: ['key'], additionalProperties: false },
     async run({ key }, ctx) {
+      inScope(key, ctx);
       const i = await jira(ctx.asApp(), route`/rest/api/3/issue/${key}?fields=summary,description,labels,components,status,assignee,reporter`);
       const f = i.fields ?? {};
       const labels = f.labels ?? [];
@@ -47,18 +54,21 @@ export function makeTools({ jira, route, store }) {
 
   const getWorkItemHistory = {
     name: 'get_work_item_history',
-    description: 'Read the status and assignee changes of one Jira work item, oldest first: who changed what, and when. Use it to see who finished or reopened the work.',
+    description: 'Read the latest status and assignee changes of one Jira work item, oldest first: who changed what, and when. Use it to see who finished or reopened the work.',
     effect: 'read',
     schema: { type: 'object', properties: { key: KEY }, required: ['key'], additionalProperties: false },
     async run({ key }, ctx) {
-      const page = await jira(ctx.asApp(), route`/rest/api/3/issue/${key}/changelog?maxResults=100`);
+      inScope(key, ctx);
+      let page = await jira(ctx.asApp(), route`/rest/api/3/issue/${key}/changelog?maxResults=100`);
+      // Pages come oldest first. The newest changes matter most, so read the last page.
+      const earlier = page.isLast === false && page.total > 100;
+      if (earlier) page = await jira(ctx.asApp(), route`/rest/api/3/issue/${key}/changelog?maxResults=100&startAt=${page.total - 100}`);
       const changes = (page.values ?? []).flatMap((h) =>
         (h.items ?? [])
           .filter((it) => ['status', 'assignee'].includes(it.field ?? it.fieldId))
           .map((it) => ({ at: h.created, by: h.author?.displayName ?? null, field: it.field ?? it.fieldId, from: it.fromString ?? null, to: it.toString ?? null })),
       );
-      // ponytail: first 100 history entries only. Page through if a work item has more.
-      return { cite: ctx.cite(key), key, changes: changes.slice(-60), truncated: page.isLast === false };
+      return { cite: ctx.cite(key), key, changes: changes.slice(-60), earlierChangesOmitted: earlier || changes.length > 60 };
     },
   };
 
@@ -122,7 +132,7 @@ export function makeTools({ jira, route, store }) {
     },
     async run({ agentId, agentName, workType, type, workItem, evidence }, ctx) {
       // The runtime keeps idempotencyKey stable across retries, so a retried step adds nothing.
-      await store.addSignal({ agentId, agentName, workType, type, issueKey: workItem, note: trim(evidence, 300), evidence: trim(evidence, 600), id: ctx.idempotencyKey });
+      await store.addSignal({ agentId, agentName, workType, type, issueKey: workItem, note: trim(evidence, 300), evidence: trim(evidence, 600), id: ctx.idempotencyKey, source: 'agent' });
       const r = await store.record(agentId, workType);
       return { recorded: true, readBack: summary(r, workType), level: r.level, samples: r.samples };
     },
@@ -130,7 +140,7 @@ export function makeTools({ jira, route, store }) {
 
   const proposeLevelChange = {
     name: 'propose_level_change',
-    description: "Propose a new level for an agent on one work type, with the reason. A lead must approve it; on approval the level applies until the agent's next outcome signal.",
+    description: "Propose a new level for an agent on one work type, with the reason. A lead must approve it; on approval the level applies until the next outcome observed in Jira.",
     effect: 'write',
     schema: {
       type: 'object',
@@ -148,7 +158,7 @@ export function makeTools({ jira, route, store }) {
       if (before.level === level) return { changed: false, readBack: `Already ${level}.` };
       // This runs only after the runtime's approval gate. The run record keeps who approved;
       // the contract's ctx has no approver field, so the ledger stores the run ID instead.
-      const after = await store.setLevelOverride(agentId, workType, { level, reason: trim(reason, 600), by: `run:${ctx.runId}` });
+      const after = await store.setLevelOverride(agentId, workType, { level, reason: trim(reason, 600), by: `run:${ctx.runId}`, id: ctx.idempotencyKey });
       return { changed: true, from: before.level, to: after.level, readBack: summary(after, workType) };
     },
   };

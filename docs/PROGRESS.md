@@ -6,7 +6,7 @@
 - `src/agent/tools.js`: six tools in the shared runtime's tool shape (name, description, effect, JSON schema, `run(args, ctx)`), built by `makeTools(deps)` so they test without Forge.
   - Read: `get_work_item`, `get_work_item_history`, `get_agent_record`, `list_past_failures`.
   - Write (approval gate): `record_outcome_signal` (with evidence, exactly once per tool call), `propose_level_change`.
-- Ledger: an approved level overrides the computed one until the agent's next signal (ADR 0008). Signals can carry an ID and evidence.
+- Ledger: an approved level overrides the computed one until the next outcome observed in Jira (ADR 0008). Work item tools only read the project the run is about. Signals can carry an ID and evidence.
 - 8 new unit tests (27 in total).
 
 ### Not done (so #22 stays open)
