@@ -1,5 +1,22 @@
 # Tenure progress
 
+## 2026-11-12 — issue #24: first live eval of the Outcome Reviewer
+
+### Done
+- Static web trigger `live-evals` (runtime README, "Evals"): one golden scenario per request against the real model, behind the `EVAL_TOKEN` secret. Tools are fixtures, so the site is not touched.
+- Ran the 10 scenarios once with `scripts/live-evals.sh`: **1/10 passed, $0.67** (36 model calls).
+
+### Why 9 failed (from `forge logs`)
+- **No comments fixture.** The scenarios predate `get_work_item_comments`, and the prompt now tells the reviewer to read comments. Each of those calls errored.
+- **Scenarios 1, 8 and 9 expected a reopen to be recorded with no stated reason.** The prompt says to record nothing when the cause can't be seen, which is what the reviewer did. That is the behaviour judged correct on the site. The scenarios now give the reason in a comment.
+- **Wording checks too literal** in 7 scenarios ("two minutes", "took", "gate", "rejected", "did not follow", "could not confirm"). They now accept any of a few phrasings. Scenario 7's main check, exactly one rejected proposal, passed live.
+- **Scenario 3 checked call order:** the reviewer recorded before listing past failures, then proposed Probation as expected. List order is no longer required.
+- **Real behaviour gap (scenario 9):** the reviewer tried to read HR-7 in another project, against the prompt. The fixture let it through; it now refuses as the real tool does, and the scenario keeps that check.
+
+### Not done
+- A second live run with the fixed scenarios: waits for the coordinator's go-ahead.
+- The hand-written replay recordings do not call the comments tool. Replace them with live recordings after a passing run.
+
 ## 2026-11-12 — issue #10: Outcome Reviewer runs end to end on the site
 
 ### Done

@@ -1,4 +1,13 @@
 import Resolver from '@forge/resolver';
+import { chat } from '@forge/llm';
+import { kvs } from '@forge/kvs';
+import { runScenario } from '@codegeist/agent/evals.js';
+import { makeTools } from './agent/tools.js';
+import { reviewerConfig } from './agent/reviewer.js';
+import { scenarios } from '../evals/scenarios.js';
+
+// Fixtures replace every tool's run in evals, so the deps are never used.
+const evalConfig = reviewerConfig(Object.values(makeTools({ jira: null, route: null, store: null })));
 import { asUser } from './atlassian.js';
 import { allRecords, getRun, getMeta } from './store.js';
 import { summary } from './lib/score.js';
@@ -97,3 +106,24 @@ export const validate = (args) => t.validate(args);
 export const agentStep = (event, context) => reviewer.step(event, context);
 export const onIssueEvent = (event) => t.onIssueEvent(event);
 
+
+// Live evals (shared runtime README, "Evals"): one golden scenario per request against the real
+// model. Tools are fixtures, so nothing on the site changes. Needs the EVAL_TOKEN secret:
+//   forge variables set -e development --encrypt EVAL_TOKEN <random>
+export const liveEvals = async (req) => {
+  const token = process.env.EVAL_TOKEN;
+  const n = Number(req.queryParameters?.scenario?.[0]);
+  const s = Number.isInteger(n) ? scenarios[n] : undefined;
+  if (!token || req.headers?.['x-eval-token']?.[0] !== token || !s) return { outputKey: 'end' };
+  const result = await runScenario(evalConfig, s, { chat, capKvs: kvs }); // counts against the daily cap
+  const failures = [...result.failures, ...(s.verify?.(result) ?? [])];
+  const pass = failures.length === 0;
+  const { run } = result;
+  console.log(JSON.stringify({ eval: result.name, pass, failures, status: run.status, modelCalls: run.modelCalls, costUsd: run.costUsd, calls: result.calls, answer: String(run.answer?.summary ?? '').slice(0, 600) }));
+  try {
+    await kvs.set(`evals:last:${n}`, { name: result.name, pass, failures, answer: run.answer, recording: result.recording });
+  } catch (e) {
+    console.log(JSON.stringify({ eval: result.name, recordingNotSaved: e.message }));
+  }
+  return { outputKey: pass ? 'pass' : 'fail' };
+};
