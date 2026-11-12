@@ -270,3 +270,9 @@ test('an unauthorised caller learns nothing about the run', async () => {
   await drain(agent, queue);
   await assert.rejects(agent.approve(runId, 'c99', { accountId: 'x' }), /not allowed/);
 });
+
+test('start rejects a startedBy that is not an account ID string', async () => {
+  const { agent } = setup([]);
+  await assert.rejects(agent.start({ goal: 'g', startedBy: { id: 'u1' } }), /startedBy must be an account ID/);
+  await assert.rejects(agent.start({ goal: 'g', startedBy: '' }), /startedBy must be an account ID/);
+});

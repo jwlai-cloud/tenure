@@ -374,6 +374,7 @@ export function createAgent({
     tools,
 
     async start({ goal, input = {}, startedBy = null, model: runModel }) {
+      if (startedBy !== null && (typeof startedBy !== 'string' || !startedBy)) throw new Error('startedBy must be an account ID string from the Forge context');
       if (!startedBy && hasWrites && !canApprove) throw new Error('a run without startedBy needs a canApprove option, or nobody can approve its writes');
       const run = {
         id: newRunId(now()),
