@@ -14,9 +14,27 @@ const llm = createLlm({ chat, store: kvs, dailyCap: 50 });
 const queue = new Queue({ key: 'tenure-jobs' });
 export const enqueue = (body) => queue.push({ body });
 
+// The issue's assignee field has accountType but no appType. Only the assignable-user
+// search returns appType, so look it up there for app accounts (ADR 0005). Cached per account.
+async function withAppType(client, issue) {
+  const a = issue.assignee;
+  if (!a || a.accountType !== 'app' || a.appType) return issue;
+  const key = `appType:${a.accountId}`;
+  let appType = await getMeta(key);
+  if (!appType) {
+    const users = await jira(client, route`/rest/api/3/user/assignable/search?issueKey=${issue.key}&accountId=${a.accountId}`);
+    appType = users?.find((u) => u.accountId === a.accountId)?.appType ?? 'unknown';
+    await setMeta(key, appType);
+  }
+  issue.assignee = { ...a, appType, isAgent: appType === 'agent' };
+  return issue;
+}
+
+export const getIssueWithAgent = async (client, idOrKey) => withAppType(client, await getIssue(client, idOrKey));
+
 // -> { issue, workType, agent, rec } where agent/rec are null if no agent is assigned.
 export async function issueRecord(client, idOrKey, agentAccountId) {
-  const issue = await getIssue(client, idOrKey);
+  const issue = await getIssueWithAgent(client, idOrKey);
   const workType = workTypeOf(issue);
   const agent = agentAccountId ? { accountId: agentAccountId, name: agentAccountId } : issue.assignee;
   const rec = agent ? await record(agent.accountId, workType) : null;
@@ -72,8 +90,8 @@ async function onAssigned(issueId) {
   // Spike evidence (ADR 0005): keep what Jira says about the last assignee.
   const raw = await jira(asApp(), route`/rest/api/3/issue/${issueId}?fields=assignee`);
   const a = raw.fields?.assignee;
-  console.log(`assigned ${issue.key} to ${a?.displayName} accountType=${a?.accountType} appType=${a?.appType}`);
-  await setMeta('lastAssignee', { issueKey: issue.key, name: a?.displayName ?? null, accountId: a?.accountId ?? null, accountType: a?.accountType ?? null, appType: a?.appType ?? null, at: new Date().toISOString() });
+  console.log(`assigned ${issue.key} to ${a?.displayName} accountType=${a?.accountType} issueField.appType=${a?.appType} lookedUp.appType=${agent?.appType}`);
+  await setMeta('lastAssignee', { issueKey: issue.key, name: a?.displayName ?? null, accountId: a?.accountId ?? null, accountType: a?.accountType ?? null, appType: agent?.appType ?? null, at: new Date().toISOString() });
   if (!agent?.isAgent) return;
 
   const isTestAgent = agent.name === TEST_AGENT_NAME;
@@ -89,7 +107,7 @@ async function onAssigned(issueId) {
 }
 
 async function onStatus(issueId) {
-  const issue = await getIssue(asApp(), issueId);
+  const issue = await getIssueWithAgent(asApp(), issueId);
   const done = await getDoneAt(issueId);
   const now = new Date().toISOString();
   if (issue.statusCategory === 'done' && !done && issue.assignee?.isAgent) {
@@ -193,7 +211,7 @@ export async function validate({ issue, transition }) {
 // ---------- MCP tools (rovo:mcp + rovo:agent actions, ADR 0004) ----------
 
 export async function getMissionBrief(client, issueKey) {
-  const issue = await getIssue(client, issueKey);
+  const issue = await getIssueWithAgent(client, issueKey);
   const workType = workTypeOf(issue);
   return missionBrief({ issue, text: adfText(issue.description), workType, records: (await allRecords()).filter((r) => r.workType === workType) });
 }

@@ -38,7 +38,7 @@ export async function clearAgent(agentId) {
 }
 
 export const getDoneAt = (issueId) => kvs.get(`done:${issueId}`);
-export const setDoneAt = (issueId, at) => kvs.set(`done:${issueId}`, at);
+export const setDoneAt = (issueId, at) => (at ? kvs.set(`done:${issueId}`, at) : kvs.delete(`done:${issueId}`));
 export const getRun = (issueKey) => kvs.get(`run:${issueKey}`);
 export const setRun = (issueKey, run) => kvs.set(`run:${issueKey}`, run);
 export const getMeta = (k) => kvs.get(`meta:${k}`);
