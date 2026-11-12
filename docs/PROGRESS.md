@@ -1,5 +1,15 @@
 # Tenure progress
 
+## 2026-11-12 — issue #9: the gate on a team-managed project
+
+### Checked on the dev site (Browser pane)
+- Created team-managed project TNRT (template `gh-simplified-agility-kanban`, style `next-gen`).
+- Space settings → Work types → Task → Edit workflow → the Done transition → Validate details: **Tenure autonomy gate** is offered (the manifest's `projectTypes` includes team-managed). Added it and saved for all work types.
+- Created TNRT-1 (migration), assigned to Tenure Test Agent. Tenure moved it to In Progress. Moving it to Done returned 400: "Tenure: Tenure Test Agent is on Probation for migration work (2 reverted of 5 migration outcomes. Probation.) Reassign this work item to a person to close it."
+
+### Not covered
+- Load demo data creates a company-managed project (unless a TNR project already exists). Its automatic gate step (#2) has not been tried on team-managed workflows. On a team-managed project the gate is added by hand, as above.
+
 ## 2026-11-12 — issue #7: when a completion counts, where thresholds live (ADR 0010)
 
 - A completion counts once it has stood 14 days with no later reopen or take-over of the same work item. Until then it is pending; after a failure it is void. Computed when the record is read, with no scheduled job.

@@ -24,7 +24,7 @@ const App = () => {
       let gate;
       try {
         const g = await invoke('demoGate');
-        const manual = 'Add it by hand: project settings, Workflows, Done transition, Validate details, Tenure autonomy gate.';
+        const manual = 'Add it by hand: project settings, Workflows, Done transition, Validate details, Tenure autonomy gate (team-managed: space settings, Work types, Edit workflow).';
         if (g.added) gate = 'Tenure gate added to the Done transition.';
         else if (g.doneTransitions) gate = 'Tenure gate already on the Done transition.';
         else if (g.skipped?.length) gate = `The project's workflow is shared with other projects, so Tenure did not change it. ${manual}`;
