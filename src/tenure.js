@@ -5,7 +5,7 @@ import { asApp, route, jira, getIssue, getUser, addComment } from './atlassian.j
 import { addSignal, record, allRecords, getDoneAt, setDoneAt, setRun, getRun, getMeta, setMeta } from './store.js';
 import { workTypeOf, decide, blocksDone, summary, isReopen } from './lib/score.js';
 import { pickAgent, nameId } from './lib/agent.js';
-import { startReview } from './agent/index.js';
+import { startReview, startBrief } from './agent/index.js';
 
 export const TEST_AGENT_NAME = 'Tenure Test Agent';
 
@@ -81,6 +81,7 @@ export async function onIssueEvent(event) {
     await onAssigned(issueId);
     // "Reopen and assign to me" in one edit is one cause: review it once, as a reopen.
     if (!statusChanged) await onTakenOver(issueId, items.find((i) => fieldOf(i) === 'assignee'), event.changelog?.id);
+    await onAgentAssigned(issueId, event.changelog?.id);
   }
   if (statusChanged) await onStatus(issueId);
 }
@@ -147,6 +148,17 @@ async function onStatus(issueId) {
     } catch (e) {
       console.warn(`could not comment on ${issue.key}: ${e.message}`); // the review runs anyway
     }
+  }
+}
+
+// A work item was assigned to an AI agent: prepare its mission brief (#23).
+async function onAgentAssigned(issueId, changelogId) {
+  try {
+    const issue = await getIssueWithAgent(asApp(), issueId);
+    if (!issue.assignee?.isAgent) return;
+    await startBrief({ issueKey: issue.key, agentId: issue.assignee.accountId, agentName: issue.assignee.name }, changelogId ?? `${issue.assignee.accountId}:${new Date().toISOString().slice(0, 13)}`);
+  } catch (e) {
+    console.warn(`mission brief could not start for ${issueId}: ${e.message}`); // the rule-built brief still works
   }
 }
 

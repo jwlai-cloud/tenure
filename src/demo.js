@@ -5,7 +5,9 @@ import { addSignal, clearAgent } from './store.js';
 import { findTestAgent, TEST_AGENT_NAME } from './tenure.js';
 import { addGate } from './lib/gate.js';
 
-export const PROJECT_KEY = 'TNR';
+// TENURE_DEMO_KEY (a Forge variable) lets a dev check run Load demo data on a fresh project (#11).
+const override = String(process.env.TENURE_DEMO_KEY ?? '').trim().toUpperCase();
+export const PROJECT_KEY = /^[A-Z][A-Z0-9]{1,9}$/.test(override) ? override : 'TNR';
 
 const daysAgo = (d) => new Date(Date.now() - d * 86400_000).toISOString();
 const NOTE = 'Demo history';
@@ -13,15 +15,15 @@ const NOTE = 'Demo history';
 // Past outcomes. The test agent gets one Probation record (migration) and one Trusted record (docs).
 const history = (testAgentId) => [
   ...[
-    ['completed', 'TNR-101'],
-    ['reverted', 'TNR-102', 'Migration locked the orders table for 9 minutes; reverted.'],
-    ['completed', 'TNR-103'],
-    ['reverted', 'TNR-104', 'Dropped a column still read by billing; reverted.'],
-    ['completed', 'TNR-105'],
+    ['completed', `${PROJECT_KEY}-101`],
+    ['reverted', `${PROJECT_KEY}-102`, 'Migration locked the orders table for 9 minutes; reverted.'],
+    ['completed', `${PROJECT_KEY}-103`],
+    ['reverted', `${PROJECT_KEY}-104`, 'Dropped a column still read by billing; reverted.'],
+    ['completed', `${PROJECT_KEY}-105`],
   ].map(([type, issueKey, note], i) => ({ agentId: testAgentId, agentName: TEST_AGENT_NAME, workType: 'migration', type, issueKey, note: note ?? NOTE, at: daysAgo(40 - i * 5) })),
-  ...Array.from({ length: 6 }, (_, i) => ({ agentId: testAgentId, agentName: TEST_AGENT_NAME, workType: 'docs', type: 'completed', issueKey: `TNR-${110 + i}`, note: NOTE, at: daysAgo(45 - i * 4) })),
-  ...['merged_clean', 'merged_clean', 'merged_clean', 'merged_clean', 'merged_clean'].map((type, i) => ({ agentId: 'demo:cursor', agentName: 'Cursor (demo)', workType: 'migration', type, issueKey: `TNR-${120 + i}`, note: NOTE, at: daysAgo(35 - i * 6) })),
-  ...['merged_clean', 'changes_requested', 'merged_clean', 'merged_clean'].map((type, i) => ({ agentId: 'demo:copilot', agentName: 'Copilot (demo)', workType: 'tests', type, issueKey: `TNR-${130 + i}`, note: NOTE, at: daysAgo(20 - i * 4) })),
+  ...Array.from({ length: 6 }, (_, i) => ({ agentId: testAgentId, agentName: TEST_AGENT_NAME, workType: 'docs', type: 'completed', issueKey: `${PROJECT_KEY}-${110 + i}`, note: NOTE, at: daysAgo(45 - i * 4) })),
+  ...['merged_clean', 'merged_clean', 'merged_clean', 'merged_clean', 'merged_clean'].map((type, i) => ({ agentId: 'demo:cursor', agentName: 'Cursor (demo)', workType: 'migration', type, issueKey: `${PROJECT_KEY}-${120 + i}`, note: NOTE, at: daysAgo(35 - i * 6) })),
+  ...['merged_clean', 'changes_requested', 'merged_clean', 'merged_clean'].map((type, i) => ({ agentId: 'demo:copilot', agentName: 'Copilot (demo)', workType: 'tests', type, issueKey: `${PROJECT_KEY}-${130 + i}`, note: NOTE, at: daysAgo(20 - i * 4) })),
 ];
 
 const adf = (...paragraphs) => ({ type: 'doc', version: 1, content: paragraphs.map((text) => ({ type: 'paragraph', content: [{ type: 'text', text }] })) });
@@ -55,7 +57,7 @@ export async function demoProject({ accountId }) {
   await jira(asUser(), route`/rest/api/3/project`, {
     body: {
       key: PROJECT_KEY,
-      name: 'Tenure Demo',
+      name: PROJECT_KEY === 'TNR' ? 'Tenure Demo' : `Tenure Demo (${PROJECT_KEY})`,
       projectTypeKey: 'software',
       projectTemplateKey: 'com.pyxis.greenhopper.jira:gh-simplified-kanban-classic',
       leadAccountId: accountId,

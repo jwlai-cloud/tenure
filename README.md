@@ -30,6 +30,7 @@ You need: a Jira Cloud site with Rovo, and Jira admin rights (for the demo proje
    - Tenure comments that it is reviewing the reopen. Open the **Tenure** panel (click **Refresh** if it was already open): the **Outcome review** shows each step the reviewer took (work item, history, comments, record), then **Approve record_outcome_signal?** with its evidence.
    - Click **Approve**. The timeline shows who approved, the change and the read-back, for example "1 reopened of 8 docs outcomes. Supervised." The docs record drops from Trusted to Supervised.
    - Without a comment, in our runs the reviewer said it could not see a cause and recorded nothing.
+   - On assignment Tenure also prepares a **Mission brief**: an agent searches the work item, its comments, linked Confluence pages, similar work and past failures, and lists what the agent must know, each point cited. It shows in the Tenure panel after about 30 seconds, and through `get_mission_brief`.
 7. **Ask the agent in Rovo Chat.** Open Rovo, pick **Tenure Test Agent**, and ask "Give me the mission brief for TNR-1" or "May you run the migration for TNR-1? Check your autonomy first." Use the key of your migration work item (the Load demo data message lists the keys).
 
 ### What runs where

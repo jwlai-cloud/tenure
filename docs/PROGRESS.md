@@ -1,5 +1,38 @@
 # Tenure progress
 
+## 2026-11-12 — issue #23: mission brief agent; quick #11 check
+
+### Done
+- Three read tools:
+  - `search_related_work`: JQL by project and work type, values pattern-checked;
+  - `get_linked_pages`: Jira remote links, so Confluence pages linked to the item; https only; no Confluence scopes needed;
+  - `get_component_owners`: component leads and the project lead.
+- `list_past_failures` can be limited to the run's project (`projectOnly`), for anything shown to users.
+- The mission brief agent (`src/agent/briefer.js`) is read-only (Sonnet 5, 6 steps, shares the install's daily cap). It starts when a work item is assigned to an AI agent, at most once per assignment.
+- `get_mission_brief` (Rovo and MCP) returns the rule-built brief plus `agentBrief`: the latest agent-written brief, with the IDs each claim cites. The record card shows it under "Mission brief".
+- `TENURE_DEMO_KEY` Forge variable: run Load demo data on another project key, for dev checks. Demo history keys follow it.
+- 2 replay scenarios for the brief agent. One proves the "must cite a page" check fails without the page. 54 tests in total.
+
+### Checked on the dev site (Browser pane)
+- Linked the DDG demo page "ADR-012" to TNR-8 as a Confluence remote link, then assigned TNR-8 to Tenure Test Agent.
+- The first brief run stopped at the daily cap of 50: today's live evals had used the shared counter. I raised `REVIEWER_DAILY_CAP` to 200 for one run, then removed it.
+- The brief run finished: 6 tool calls, about $0.05. The record card's brief cites the linked page (`page:confluence-page-3637249`), past failures TNR-104 and TNR-102, and related items TNR-5, TNR-1 and TNR-4, all found by the agent. **#23's done-criterion is met.**
+- Weak spot: it listed "this is demo data" as a constraint. The prompt is tightened; not re-run.
+- **#11 quick check** with `TENURE_DEMO_KEY=TNRX`:
+  - Found and fixed a real bug: the demo project name "Tenure Demo" was fixed, so creating a second demo project failed with "A project with that name already exists". Other keys now get "Tenure Demo (KEY)". A judge with an existing "Tenure Demo" project would still hit this; see Open.
+  - After the fix: TNRX created, gate added, TNRX-1..3 created, Probation on migration and Trusted on docs.
+  - Variable removed and TNR's demo reloaded (TNR-11..13).
+
+### After review
+- The runtime does not enforce JSON-schema `pattern`, so a crafted key or work type could have widened the JQL to other projects. Keys and work types are now checked in code (`inScope` checks the key format for every tool). Tested with hostile values.
+- Restricted comments (role or group visibility, JSM internal) and issues under issue security are left out of tool results, because briefs and reviews are shown to anyone who can see the work item.
+- Briefs stop at 25 model calls a day (`BRIEF_DAILY_CAP`), so reviews keep at least half of the shared 50. A brief is not restarted while the same agent already has one running or done.
+- A brief is shown only while the work item is assigned to the agent it was written for. Reading it can't break the panel or the rule-built brief.
+- 2 more tests (56 in total).
+
+### Open
+- Load demo data fails if the site already has a project named "Tenure Demo" under another key. Rare for a judge, but a clean-install risk for #12.
+
 ## 2026-11-12 — issue #8: fallback paths on Forge
 
 ### Done

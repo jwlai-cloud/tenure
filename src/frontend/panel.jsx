@@ -16,7 +16,7 @@ const App = () => {
 
   // Poll while a review is working.
   // Stops after about 2 minutes; a failed poll keeps what is shown.
-  const working = (state?.reviews ?? []).some((v) => ['queued', 'running'].includes(v.status));
+  const working = [...(state?.reviews ?? []), state?.brief].some((v) => v && ['queued', 'running'].includes(v.status));
   useEffect(() => {
     if (!working) return undefined;
     let polls = 0;
@@ -43,7 +43,7 @@ const App = () => {
 
   if (error) return <SectionMessage appearance="error" title="Tenure could not load"><Text>{error}</Text></SectionMessage>;
   if (!state) return <Spinner label="Loading" />;
-  const { record, workType, assignee, peers, run, reviews = [] } = state;
+  const { record, workType, assignee, peers, run, reviews = [], brief } = state;
 
   return (
     <Stack space="space.150">
@@ -75,6 +75,21 @@ const App = () => {
         <SectionMessage appearance="information" title="No AI agent assigned">
           <Text>{assignee ? `${assignee.name} is a person, so Tenure has no record to show.` : 'Assign this work item to an AI agent to see its track record.'} Work type: {workType}.</Text>
         </SectionMessage>
+      )}
+
+      {brief && (
+        <Stack space="space.050">
+          <Heading as="h4">Mission brief</Heading>
+          {['queued', 'running'].includes(brief.status) && <Text>Preparing the brief…</Text>}
+          {brief.status === 'done' && brief.summary && <Text>{brief.summary}</Text>}
+          {brief.status === 'done' &&
+            brief.claims.map((c, i) => (
+              <Text key={i}>
+                • {c.text} {c.sources.length ? <Em>({c.sources.join(', ')})</Em> : null}
+              </Text>
+            ))}
+          {['stopped', 'failed'].includes(brief.status) && <Text>The brief could not be prepared. The agent gets the rule-built brief instead.</Text>}
+        </Stack>
       )}
 
       {reviews.map((v) => (
