@@ -33,7 +33,9 @@ export const reviewerConfig = (tools, { canApprove } = {}) => ({
   ...(canApprove ? { canApprove } : {}),
   model: 'claude-sonnet-5',
   budget: { maxSteps: 8, maxTokens: 120_000 },
-  dailyCap: 50,
+  // Model calls per install per day. REVIEWER_DAILY_CAP (a Forge variable) overrides it, e.g. 0 to check
+  // the cap path on the dev site without spending (#8).
+  dailyCap: Number.isFinite(Number(process.env.REVIEWER_DAILY_CAP)) && process.env.REVIEWER_DAILY_CAP !== undefined && process.env.REVIEWER_DAILY_CAP !== '' ? Number(process.env.REVIEWER_DAILY_CAP) : 50,
 });
 
 // The goal is all the model sees of the run's input, so it carries the agent's ledger ID.

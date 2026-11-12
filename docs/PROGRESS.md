@@ -1,5 +1,26 @@
 # Tenure progress
 
+## 2026-11-12 — issue #8: fallback paths on Forge
+
+### Done
+- When a review ends without an answer (`stopped` at the daily cap or budget, or `failed`), Tenure now falls back:
+  - a **reopen** is recorded by the plain rule, dated at the reopen, and Tenure comments why;
+  - a **take-over** only gets a comment, since a take-over alone does not show fault.
+  - A review that already recorded the signal gets no fallback. Each run falls back at most once (`FAIL_IF_EXISTS` key).
+- Before this, a reopen past the cap was simply lost, and the "Tenure is reviewing" comment was never followed up.
+- `REVIEWER_DAILY_CAP` (Forge variable) overrides the cap of 50, so the cap path can be checked without spending.
+- 3 new tests (45 in total).
+
+### Checked on the dev site (Browser pane)
+- Set `REVIEWER_DAILY_CAP=0` on development and redeployed.
+- Reopened TNR-9 twice:
+  - Before the fallback: the run stopped with "daily cap of 0 model calls reached", 0 model calls, $0, and nothing was recorded.
+  - After it: the same stop, then the comment "Tenure could not review this reopen (the reviewer's daily limit was reached), so it recorded the reopen against Tenure Test Agent by the plain rule."
+- Unset the variable and redeployed: the cap is back to 50.
+
+### Not checked on the site
+- A model timeout or error. It leads to `failed` and takes the same fallback path (unit-tested). There is no cheap way to force a model failure on Forge.
+
 ## 2026-11-12 — issue #9: the gate on a team-managed project
 
 ### Checked on the dev site (Browser pane)
