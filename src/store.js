@@ -1,18 +1,21 @@
 // The ledger (ADR 0003, changed by ADR 0006): plain Forge KVS keys, Jira side only.
 // One key per agent + work type holds that pair's signals; one key lists all pairs.
 import { kvs } from '@forge/kvs';
-import { score } from './lib/score.js';
+import { score, effectiveLevel } from './lib/score.js';
 
 const pairKey = (agentId, workType) => `led:${agentId}:${workType}`;
+// The approved level has its own key, so it never races with signal writes on the ledger key.
+const overrideKey = (agentId, workType) => `ovr:${agentId}:${workType}`;
 const MAX_SIGNALS = 200; // ponytail: older signals dropped; score only reads the last 20.
 
-export async function addSignal({ agentId, agentName, workType, type, issueKey, note, at = new Date().toISOString() }) {
+export async function addSignal({ agentId, agentName, workType, type, issueKey, note, id, evidence, source, at = new Date().toISOString() }) {
   const key = pairKey(agentId, workType);
   const rec = (await kvs.get(key)) ?? { agentId, agentName, workType, signals: [] };
   // Same signal for the same work item twice in a minute = duplicate trigger delivery.
   if (rec.signals.some((s) => s.type === type && s.issueKey === issueKey && Math.abs(Date.parse(s.at) - Date.parse(at)) < 60_000)) return rec;
+  if (id && rec.signals.some((s) => s.id === id)) return rec; // retried agent tool call
   rec.agentName = agentName || rec.agentName;
-  rec.signals = [...rec.signals, { type, issueKey, note, at }].slice(-MAX_SIGNALS);
+  rec.signals = [...rec.signals, { type, issueKey, note, at, ...(id ? { id } : {}), ...(evidence ? { evidence } : {}), ...(source ? { source } : {}) }].slice(-MAX_SIGNALS);
   await kvs.set(key, rec);
   // ponytail: read-change-write of the pair list, no lock. Fine at hackathon volume.
   const pairs = (await kvs.get('pairs')) ?? [];
@@ -23,7 +26,17 @@ export async function addSignal({ agentId, agentName, workType, type, issueKey, 
 // -> { agentId, agentName, workType, signals, level, samples, rate, counts, enoughHistory }
 export async function record(agentId, workType) {
   const rec = (await kvs.get(pairKey(agentId, workType))) ?? { agentId, workType, signals: [] };
-  return { ...rec, ...score(rec.signals) };
+  const override = await kvs.get(overrideKey(agentId, workType));
+  return { ...rec, ...effectiveLevel(score(rec.signals), override, rec.signals) };
+}
+
+// Set by an approved propose_level_change call. `id` is the tool call's idempotency key:
+// a retried call with the same id changes nothing, even if the override has since ended.
+export async function setLevelOverride(agentId, workType, { level, reason, by = null, id = null, at = new Date().toISOString() }) {
+  const key = overrideKey(agentId, workType);
+  const existing = await kvs.get(key);
+  if (!(id && existing?.id === id)) await kvs.set(key, { level, reason, by, id, at });
+  return record(agentId, workType);
 }
 
 export async function allRecords() {

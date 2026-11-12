@@ -1,5 +1,22 @@
 # Tenure progress
 
+## 2026-11-12 — issue #22, part 1: agent tools as plain functions (ADR 0008)
+
+### Done
+- `src/agent/tools.js`: six tools in the shared runtime's tool shape (name, description, effect, JSON schema, `run(args, ctx)`), built by `makeTools(deps)` so they test without Forge.
+  - Read: `get_work_item`, `get_work_item_history`, `get_agent_record`, `list_past_failures`.
+  - Write (approval gate): `record_outcome_signal` (with evidence, exactly once per tool call), `propose_level_change`.
+- Ledger: an approved level overrides the computed one until the next outcome observed in Jira (ADR 0008). Work item tools only read the project the run is about. Signals can carry an ID and evidence.
+- 8 new unit tests (27 in total).
+
+### Not done (so #22 stays open)
+- PR diff and commits, CI result, review comments, later reverts: wait on the code host choice (#21).
+- Linked ADR pages: needs Confluence read scopes and a decision on search (#23).
+- Wiring to the runtime, and the same tools behind the Rovo actions and MCP: after `vendor/agent` lands.
+
+### Not checked on the site
+- The ledger change is deployed with the next site batch. The gate and `check_autonomy` read levels through the same `record()`.
+
 ## 2026-11-12 — issue #4: README with judge steps
 
 - `README.md`: what Tenure does, a 3-minute judge path (install, Load demo data, assign the migration and docs work items, try Done, reopen, Rovo Chat), the optional MCP setup, dev commands and a file map.

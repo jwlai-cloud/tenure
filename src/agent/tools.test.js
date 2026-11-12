@@ -1,0 +1,142 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { makeTools } from './tools.js';
+import { score, effectiveLevel } from '../lib/score.js';
+
+// In-memory ledger with the same shape as src/store.js.
+function fakeStore(seed = {}) {
+  const recs = structuredClone(seed);
+  const ovr = {};
+  const k = (a, w) => `${a}:${w}`;
+  const record = async (agentId, workType) => {
+    const r = recs[k(agentId, workType)] ?? { agentId, workType, signals: [] };
+    return { ...r, ...effectiveLevel(score(r.signals), ovr[k(agentId, workType)], r.signals) };
+  };
+  return {
+    recs,
+    ovr,
+    record,
+    allRecords: async () => Promise.all(Object.values(recs).map((r) => record(r.agentId, r.workType))),
+    addSignal: async ({ agentId, agentName, workType, type, issueKey, note, id, evidence, source, at = '2026-11-12T00:00:00Z' }) => {
+      const r = (recs[k(agentId, workType)] ??= { agentId, agentName, workType, signals: [] });
+      if (id && r.signals.some((s) => s.id === id)) return r;
+      r.signals.push({ type, issueKey, note, at, id, evidence, source });
+      return r;
+    },
+    setLevelOverride: async (agentId, workType, o) => {
+      const key = k(agentId, workType);
+      if (!(o.id && ovr[key]?.id === o.id)) ovr[key] = { at: '2026-11-13T00:00:00Z', ...o };
+      return record(agentId, workType);
+    },
+  };
+}
+
+const route = (strings, ...vals) => strings.reduce((out, s, i) => out + s + (vals[i] ?? ''), '');
+const ctx = (extra = {}) => ({ runId: 'r1', callId: 'c1', input: { issueKey: 'TNR-1' }, idempotencyKey: 'r1:c1', cite: (id) => `c1:${id}`, asApp: () => 'app', log() {}, ...extra });
+const sig = (type, i, issueKey) => ({ type, issueKey, at: `2026-11-0${i}T00:00:00Z` });
+const probation = { 'bot:migration': { agentId: 'bot', agentName: 'Bot', workType: 'migration', signals: [sig('completed', 1, 'T-1'), sig('reverted', 2, 'T-2'), sig('completed', 3, 'T-3'), sig('reverted', 4, 'T-4'), sig('completed', 5, 'T-5')] } };
+
+test('every tool follows the contract', () => {
+  for (const t of Object.values(makeTools({ jira: async () => ({}), route, store: fakeStore() }))) {
+    assert.match(t.name, /^[a-z][a-z0-9_]{0,63}$/);
+    assert.ok(['read', 'write', 'irreversible'].includes(t.effect), t.name);
+    assert.equal(t.schema.type, 'object');
+    assert.equal(t.schema.additionalProperties, false);
+    assert.ok(t.description.length > 20);
+  }
+});
+
+test('only the two proposing tools write', () => {
+  const tools = makeTools({ jira: async () => ({}), route, store: fakeStore() });
+  assert.deepEqual(Object.values(tools).filter((t) => t.effect !== 'read').map((t) => t.name), ['record_outcome_signal', 'propose_level_change']);
+});
+
+test('get_work_item reads as the app, cites the key and gives the work type', async () => {
+  let seen;
+  const jira = async (client, path) => {
+    seen = { client, path };
+    return { key: 'TNR-1', fields: { summary: 'Add index', labels: ['migration'], status: { name: 'Done', statusCategory: { key: 'done' } }, assignee: { accountId: 'a1', displayName: 'Bot', accountType: 'app' }, description: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Must run online.' }] }] } } };
+  };
+  const out = await makeTools({ jira, route, store: fakeStore() }).getWorkItem.run({ key: 'TNR-1' }, ctx());
+  assert.equal(seen.client, 'app');
+  assert.match(seen.path, /\/issue\/TNR-1\?/);
+  assert.equal(out.cite, 'c1:TNR-1');
+  assert.equal(out.workType, 'migration');
+  assert.equal(out.description.trim(), 'Must run online.');
+});
+
+test('get_work_item_history keeps only status and assignee changes', async () => {
+  const jira = async () => ({ values: [{ created: 't1', author: { displayName: 'Lee' }, items: [{ field: 'status', fromString: 'Done', toString: 'In Progress' }, { field: 'labels', toString: 'x' }] }] });
+  const out = await makeTools({ jira, route, store: fakeStore() }).getWorkItemHistory.run({ key: 'TNR-1' }, ctx());
+  assert.deepEqual(out.changes, [{ at: 't1', by: 'Lee', field: 'status', from: 'Done', to: 'In Progress' }]);
+});
+
+test('list_past_failures returns bad outcomes only, newest first, cited', async () => {
+  const out = await makeTools({ jira: null, route, store: fakeStore(probation) }).listPastFailures.run({ workType: 'migration' }, ctx());
+  assert.deepEqual(out.failures.map((f) => f.workItem), ['T-4', 'T-2']);
+  assert.equal(out.failures[0].cite, 'c1:T-4');
+});
+
+test('record_outcome_signal adds one signal, reads it back, and a retry adds nothing', async () => {
+  const store = fakeStore(probation);
+  const tool = makeTools({ jira: null, route, store }).recordOutcomeSignal;
+  const args = { agentId: 'bot', workType: 'migration', type: 'reopened', workItem: 'T-5', evidence: 'T-5 moved from Done to In Progress by Lee.' };
+  const out = await tool.run(args, ctx());
+  await tool.run(args, ctx()); // same idempotencyKey
+  assert.equal(store.recs['bot:migration'].signals.length, 6);
+  assert.equal(out.recorded, true);
+  assert.match(out.readBack, /1 reopened/);
+});
+
+test('propose_level_change applies the approved level until a newer signal', async () => {
+  const store = fakeStore(probation);
+  const tools = makeTools({ jira: null, route, store });
+  const out = await tools.proposeLevelChange.run({ agentId: 'bot', workType: 'migration', level: 'Supervised', reason: 'Both reverts were spec problems.' }, ctx());
+  assert.deepEqual([out.changed, out.from, out.to], [true, 'Probation', 'Supervised']);
+  const rec = await tools.getAgentRecord.run({ agentId: 'bot', workType: 'migration' }, ctx());
+  assert.deepEqual([rec.level, rec.computedLevel], ['Supervised', 'Probation']);
+  await store.addSignal({ agentId: 'bot', workType: 'migration', type: 'reverted', issueKey: 'T-9', at: '2026-11-14T00:00:00Z' });
+  assert.equal((await store.record('bot', 'migration')).level, 'Probation');
+});
+
+test('propose_level_change to the current level changes nothing', async () => {
+  const store = fakeStore(probation);
+  const out = await makeTools({ jira: null, route, store }).proposeLevelChange.run({ agentId: 'bot', workType: 'migration', level: 'Probation', reason: 'x' }, ctx());
+  assert.equal(out.changed, false);
+  assert.equal(store.ovr['bot:migration'], undefined);
+});
+
+test('work item tools refuse keys outside the run\'s project', async () => {
+  const tools = makeTools({ jira: async () => assert.fail('must not call Jira'), route, store: fakeStore() });
+  await assert.rejects(tools.getWorkItem.run({ key: 'SECRET-1' }, ctx()), /outside this run/);
+  await assert.rejects(tools.getWorkItemHistory.run({ key: 'SECRET-1' }, ctx()), /outside this run/);
+  await assert.rejects(tools.getWorkItem.run({ key: 'TNR-2' }, ctx({ input: {} })), /outside this run/);
+});
+
+test('history reads the last page when there are more than 100 changes', async () => {
+  const paths = [];
+  const jira = async (_c, path) => {
+    paths.push(path);
+    return path.includes('startAt=150')
+      ? { isLast: true, total: 250, values: [{ created: 'new', items: [{ field: 'status', fromString: 'Done', toString: 'To Do' }] }] }
+      : { isLast: false, total: 250, values: [{ created: 'old', items: [{ field: 'status', toString: 'Done' }] }] };
+  };
+  const out = await makeTools({ jira, route, store: fakeStore() }).getWorkItemHistory.run({ key: 'TNR-1' }, ctx());
+  assert.equal(paths.length, 2);
+  assert.equal(out.changes[0].at, 'new');
+  assert.equal(out.earlierChangesOmitted, true);
+});
+
+test('an agent-written signal does not end an approved level; a retry does not re-apply it', async () => {
+  const store = fakeStore(probation);
+  const tools = makeTools({ jira: null, route, store });
+  const args = { agentId: 'bot', workType: 'migration', level: 'Supervised', reason: 'Spec problems.' };
+  await tools.proposeLevelChange.run(args, ctx());
+  await tools.recordOutcomeSignal.run({ agentId: 'bot', workType: 'migration', type: 'reverted', workItem: 'T-8', evidence: 'x' }, ctx({ idempotencyKey: 'r1:c2' }));
+  store.recs['bot:migration'].signals.at(-1).at = '2026-11-14T00:00:00Z';
+  assert.equal((await store.record('bot', 'migration')).level, 'Supervised');
+  // An observed signal ends it; the retried approval (same key) must not bring it back.
+  await store.addSignal({ agentId: 'bot', workType: 'migration', type: 'reopened', issueKey: 'T-9', at: '2026-11-15T00:00:00Z' });
+  await tools.proposeLevelChange.run(args, ctx());
+  assert.equal((await store.record('bot', 'migration')).level, 'Probation');
+});
