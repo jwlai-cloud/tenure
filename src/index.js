@@ -3,7 +3,8 @@ import { asUser } from './atlassian.js';
 import { allRecords, getRun, getMeta } from './store.js';
 import { summary } from './lib/score.js';
 import * as t from './tenure.js';
-import { demoProject, demoHistory, demoIssues, PROJECT_KEY } from './demo.js';
+import { demoProject, demoHistory, demoIssues, demoGate, PROJECT_KEY } from './demo.js';
+import { gateKeyFrom } from './lib/gate.js';
 
 const resolver = new Resolver();
 
@@ -38,6 +39,11 @@ resolver.define('getHome', async () => ({
 resolver.define('demoProject', ({ context }) => demoProject({ accountId: context.accountId }));
 resolver.define('demoHistory', () => demoHistory());
 resolver.define('demoIssues', () => demoIssues());
+resolver.define('demoGate', async ({ context }) => {
+  const gateKey = gateKeyFrom(context.localId);
+  if (!gateKey.endsWith('/static/tenure-gate')) throw new Error(`Cannot work out the gate's ID from ${context.localId}.`);
+  return demoGate({ gateKey });
+});
 
 export const handler = resolver.getDefinitions();
 

@@ -1,8 +1,9 @@
-// "Load demo data" (shared ADR 0003). Three short steps, each well under the 25 s resolver limit.
+// "Load demo data" (shared ADR 0003). Four short steps, each well under the 25 s resolver limit.
 // Safe to run twice: the seeded history is replaced, work items are added again.
 import { asUser, route, jira } from './atlassian.js';
 import { addSignal, clearAgent } from './store.js';
 import { findTestAgent, TEST_AGENT_NAME } from './tenure.js';
+import { addGate } from './lib/gate.js';
 
 export const PROJECT_KEY = 'TNR';
 
@@ -82,4 +83,26 @@ export async function demoIssues() {
     out.push({ key: created.key, summary: i.summary, workType: i.labels[0] });
   }
   return out;
+}
+
+// Step 4: add the Tenure gate to every transition into a Done status in the project's
+// workflows (issue #2). Needs a Jira admin. Safe to run twice: skips transitions that have it.
+// `gateKey` is the validator's extension ARI, e.g. ari:cloud:ecosystem::extension/<app>/<env>/static/tenure-gate.
+export async function demoGate({ gateKey }) {
+  const user = asUser();
+  const project = await jira(user, route`/rest/api/3/project/${PROJECT_KEY}`);
+  const schemes = await jira(user, route`/rest/api/3/workflowscheme/project?projectId=${project.id}`);
+  const scheme = schemes.values?.[0]?.workflowScheme;
+  const names = [...new Set([scheme?.defaultWorkflow, ...Object.values(scheme?.issueTypeMappings ?? {})].filter(Boolean))];
+  if (!names.length) throw new Error(`No workflow found for project ${PROJECT_KEY}.`);
+  const found = await jira(user, route`/rest/api/3/workflows?expand=values.transitions`, { body: { workflowNames: names } });
+  const { workflows, changed } = addGate(found, gateKey);
+  if (!changed) return { workflows: names, added: 0 };
+  await jira(user, route`/rest/api/3/workflows/update`, {
+    body: {
+      statuses: found.statuses.map(({ id, name, statusCategory, statusReference, description }) => ({ id, name, statusCategory, statusReference, description })),
+      workflows,
+    },
+  });
+  return { workflows: names, added: changed };
 }
