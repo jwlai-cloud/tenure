@@ -143,6 +143,9 @@ async function finishTestAgentWork(issue, d) {
     if (d.decision === 'allowed') {
       const to = await transitionTo(issue.id, 'done');
       outcome = to ? `${TEST_AGENT_NAME} finished it and moved it to ${to}.` : `${TEST_AGENT_NAME} found no transition to Done from here.`;
+    } else if (issue.statusCategory === 'done') {
+      // Never move a finished item back: our own move would read as a reopen against the agent.
+      outcome = `${TEST_AGENT_NAME} left it as it is (already ${issue.status}).`;
     } else {
       const to = await transitionTo(issue.id, 'indeterminate');
       outcome = `${TEST_AGENT_NAME} ${to ? `moved it to ${to} and ` : ''}left it for a person to review and close.`;
@@ -151,7 +154,11 @@ async function finishTestAgentWork(issue, d) {
     outcome = `${TEST_AGENT_NAME} tried to move it, but Jira refused: ${e.message.slice(0, 300)}`;
   }
   // Keep runs reported through report_run; only the test agent's own fields change.
-  await setRun(issue.key, { ...((await getRun(issue.key)) ?? {}), by: TEST_AGENT_NAME, decision: d, outcome, at: new Date().toISOString() });
+  try {
+    await setRun(issue.key, { ...((await getRun(issue.key)) ?? {}), by: TEST_AGENT_NAME, decision: d, outcome, at: new Date().toISOString() });
+  } catch (e) {
+    console.warn(`could not store the run for ${issue.key}: ${e.message}`); // the comment still posts
+  }
   return outcome;
 }
 
