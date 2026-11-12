@@ -49,6 +49,7 @@ test('every tool follows the contract', () => {
 test('only the two proposing tools write', () => {
   const tools = makeTools({ jira: async () => ({}), route, store: fakeStore() });
   assert.deepEqual(Object.values(tools).filter((t) => t.effect !== 'read').map((t) => t.name), ['record_outcome_signal', 'propose_level_change']);
+  assert.equal(tools.recordVerdict.effect, 'read');
 });
 
 test('get_work_item reads as the app, cites the key and gives the work type', async () => {

@@ -69,7 +69,7 @@ test('every step is kept as an audit record and rendered as timeline rows', asyn
 
   view = timelineRows(await agent.get(runId), trace);
   assert.deepEqual(view.rows.map((r) => r.label), [
-    'Started', 'Looked at get_issue', 'Proposed add_comment', 'Approved by u1', 'Changed: add_comment', 'Read back', 'Answered', 'Not grounded',
+    'Started', 'Looked at get_issue', 'Proposed add_comment', 'Approved by', 'Changed: add_comment', 'Read back', 'Answered', 'Not grounded',
   ]);
   assert.equal(view.rows.at(-3).text, 'Duplicate of X-2');
   assert.equal(view.pending.length, 0);
@@ -88,7 +88,7 @@ test('timeline shows rejected and failed steps', async () => {
   await drain(agent, queue);
   const labels = timelineRows(await agent.get(runId), await agent.trace(runId)).rows.map((r) => `${r.label}|${r.tone}`);
   assert.ok(labels.includes('Failed get_issue|removed'));
-  assert.ok(labels.includes('Rejected by u1|removed'));
+  assert.ok(labels.includes('Rejected by|removed'));
   assert.ok(!labels.some((l) => l.startsWith('Changed')));
 });
 

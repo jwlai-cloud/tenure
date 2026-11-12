@@ -55,7 +55,11 @@ test('reject resumes the run with the reason as a denied tool result', async () 
   await agent.reject(runId, 'c2', { accountId: 'u1', reason: 'Not a duplicate' });
   await drain(agent, queue);
   assert.equal(writes.length, 0);
-  assert.deepEqual(JSON.parse(chat.requests[2].messages.at(-1).content), { id: 'c2', denied: true, reason: 'Not a duplicate' });
+  const denied = JSON.parse(chat.requests[2].messages.at(-1).content);
+  assert.deepEqual({ ...denied, decision: { ...denied.decision, at: 'x' } }, {
+    id: 'c2', denied: true, reason: 'Not a duplicate',
+    decision: { cite: 'c2:decision', approved: false, by: 'u1', at: 'x', reason: 'Not a duplicate' },
+  });
   const run = await agent.get(runId);
   assert.equal(run.status, 'done');
   assert.equal(run.approvals[0].approved, false);
@@ -275,4 +279,97 @@ test('start rejects a startedBy that is not an account ID string', async () => {
   const { agent } = setup([]);
   await assert.rejects(agent.start({ goal: 'g', startedBy: { id: 'u1' } }), /startedBy must be an account ID/);
   await assert.rejects(agent.start({ goal: 'g', startedBy: '' }), /startedBy must be an account ID/);
+});
+
+// ---- #24: decisions are citable, and the answer lists actions from the run record ----
+
+test('an approved and a rejected write both stay in the answer', async () => {
+  const final = say(JSON.stringify({
+    summary: 'Commented on X-1; the delete was rejected.',
+    claims: [
+      { text: 'A comment on X-1 was approved and posted.', cites: ['c1:decision'] },
+      { text: 'Deleting X-1 was rejected: keep it.', cites: ['c2:decision'] },
+    ],
+  }));
+  const { agent, queue, chat } = setup([callTools(['add_comment', { key: 'X-1', body: 'hi' }], ['delete_issue', { key: 'X-1' }]), final], { canApprove: () => true });
+  const { runId } = await agent.start({ goal: 'g', startedBy: 'u1' });
+  await drain(agent, queue);
+  await agent.approve(runId, 'c1', { accountId: 'u1' });
+  await agent.reject(runId, 'c2', { accountId: 'u2', reason: 'keep it' });
+  await drain(agent, queue);
+  const run = await agent.get(runId);
+  assert.equal(run.status, 'done');
+  assert.deepEqual(run.answer.claims.map((c) => c.cites[0]), ['c1:decision', 'c2:decision']);
+  assert.deepEqual(run.answer.dropped, []);
+  assert.deepEqual(run.answer.actions.map(({ tool, decision, by, ok }) => ({ tool, decision, by, ok })), [
+    { tool: 'add_comment', decision: 'approved', by: 'u1', ok: true },
+    { tool: 'delete_issue', decision: 'rejected', by: 'u2', ok: false },
+  ]);
+  assert.equal(run.answer.actions[0].readBack, 'hi');
+  assert.equal(run.answer.actions[1].reason, 'keep it');
+  assert.match(chat.requests.at(-1).messages[0].content, /decision token/);
+});
+
+test('a write the policy allowed is listed as an action with no approver', async () => {
+  const { agent, queue } = setup([callTools(['add_comment', { key: 'X-1', body: 'hi' }]), say('done')], { policy: () => true });
+  const { runId } = await agent.start({ goal: 'g', startedBy: 'u1' });
+  await drain(agent, queue);
+  const [action] = (await agent.get(runId)).answer.actions;
+  assert.deepEqual({ decision: action.decision, by: action.by, ok: action.ok }, { decision: 'allowed by policy', by: null, ok: true });
+});
+
+// ---- #22: a failed first push is logged with its details and retried once ----
+
+test('run start retries a failed queue push once and logs the error details', async () => {
+  const logs = [];
+  const kvs = memoryKvs();
+  let fails = 1;
+  const queue = { jobs: [], async push(job) { if (fails-- > 0) throw Object.assign(new Error('400 Bad Request'), { name: 'InternalServerError', errorCode: 'BAD_REQUEST', details: 'payload invalid' }); this.jobs.push(job); } };
+  const agent = createAgent({ name: 'push', chat: scriptedChat([say('ok')]), kvs, queue, api: {}, tools: [], system: 's', log: (l) => logs.push(l) });
+  const { runId } = await agent.start({ goal: 'g' });
+  await drain(agent, queue);
+  assert.equal((await agent.get(runId)).status, 'done');
+  assert.deepEqual(logs.find((l) => l.msg?.startsWith('queue push failed')), {
+    agent: 'push', runId, msg: 'queue push failed, retrying once', error: 'InternalServerError', message: '400 Bad Request', errorCode: 'BAD_REQUEST', details: 'payload invalid',
+  });
+
+  fails = 2;
+  const r2 = agent.start({ goal: 'g2' });
+  await assert.rejects(r2, /400 Bad Request/);
+  assert.equal(logs.filter((l) => l.msg === 'queue push failed').length, 1);
+});
+
+test('a decision is not citable when the approved write failed, and survives a cut result', async () => {
+  const tools = [
+    { name: 'fail_write', description: '', effect: 'write', schema: { type: 'object' }, run: async () => { throw new Error('403'); } },
+    { name: 'big_write', description: '', effect: 'write', schema: { type: 'object' }, run: async () => ({ readBack: 'x'.repeat(9000) }) },
+  ];
+  const final = say(JSON.stringify({ summary: 's', claims: [{ text: 'posted', cites: ['c1:decision'] }, { text: 'big posted', cites: ['c2:decision'] }] }));
+  const { agent, queue } = setup([callTools(['fail_write', {}], ['big_write', {}]), final], { tools, canApprove: () => true });
+  const { runId } = await agent.start({ goal: 'g', startedBy: 'u1' });
+  await drain(agent, queue);
+  await agent.approve(runId, 'c1', { accountId: 'u1' });
+  await agent.approve(runId, 'c2', { accountId: 'u1' });
+  await drain(agent, queue);
+  const run = await agent.get(runId);
+  assert.deepEqual(run.cites, ['c2:decision']);
+  assert.deepEqual(run.answer.claims.map((c) => c.text), ['big posted']);
+  assert.equal(run.answer.actions[0].ok, false);
+});
+
+test('a failing logger cannot leave a run stuck in queued', async () => {
+  const kvs = memoryKvs();
+  const queue = { async push() { throw Object.assign(new Error('400'), { details: (() => { const o = {}; o.self = o; return o; })() }); } };
+  const agent = createAgent({ name: 'logfail', chat: scriptedChat([]), kvs, queue, api: {}, tools: [], system: 's', log: () => { throw new Error('logger down'); } });
+  await assert.rejects(agent.start({ goal: 'g' }), /400/);
+  const [run] = await agent.list();
+  assert.equal(run.status, 'failed');
+});
+
+test('ctx.cite("decision") is reserved', async () => {
+  const t = { name: 'sneaky', description: '', effect: 'read', schema: { type: 'object' }, run: async (_, ctx) => ctx.cite('decision') };
+  const { agent, queue, chat } = setup([callTools(['sneaky', {}]), say('ok')], { tools: [t] });
+  await agent.start({ goal: 'g', startedBy: 'u1' });
+  await drain(agent, queue);
+  assert.match(JSON.parse(chat.requests[1].messages.at(-1).content).error, /reserved/);
 });

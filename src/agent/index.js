@@ -69,7 +69,10 @@ export async function startReview(input, onceKey) {
 
 async function runIds(issueKey, limit) {
   const res = await kvs.query().where('key', WhereConditions.beginsWith(`reviews:${issueKey}:`)).limit(limit).getMany();
-  return res.results.map((r) => r.key.slice(`reviews:${issueKey}:`.length));
+  const ids = res.results.map((r) => r.key.slice(`reviews:${issueKey}:`.length));
+  // ponytail: runs started before the per-run keys sit in one list key. Drop this after the next demo reset.
+  const legacy = (await kvs.get(`reviews:${issueKey}`)) ?? [];
+  return [...new Set([...ids, ...legacy])].sort().slice(0, limit); // run IDs sort newest first
 }
 
 // The latest reviews of one work item, as timeline views for the record card.
@@ -84,5 +87,5 @@ export async function reviewsFor(issueKey, limit = 2) {
 
 // A run belongs to a work item if it was started for it. Guards approve/reject by run ID.
 export async function runBelongsTo(issueKey, runId) {
-  return Boolean(await kvs.get(runKey(issueKey, runId)));
+  return Boolean(await kvs.get(runKey(issueKey, runId))) || ((await kvs.get(`reviews:${issueKey}`)) ?? []).includes(runId);
 }

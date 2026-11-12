@@ -2,7 +2,7 @@
 //   import { AgentTimeline } from '@codegeist/agent/timeline.jsx';
 //   <AgentTimeline view={view} onApprove={(callId) => invoke('approve', { runId, callId })} onReject={...} />
 import React from 'react';
-import { Stack, Inline, Text, Lozenge, Button, Heading, Strong, SectionMessage } from '@forge/react';
+import { Stack, Inline, Text, Lozenge, Button, Heading, Strong, SectionMessage, User } from '@forge/react';
 
 const STATUS = { done: 'success', stopped: 'moved', failed: 'removed', cancelled: 'removed', awaiting_approval: 'new', running: 'inprogress', queued: 'default' };
 
@@ -18,6 +18,7 @@ export const AgentTimeline = ({ view, onApprove, onReject, busy = false }) => {
       {view.rows.map((r, i) => (
         <Inline key={i} space="space.100" alignBlock="start">
           <Lozenge appearance={r.tone}>{r.label}</Lozenge>
+          {r.by && <User accountId={r.by} />}
           <Text>{r.text ?? ''}</Text>
         </Inline>
       ))}

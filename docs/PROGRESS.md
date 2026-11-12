@@ -1,5 +1,24 @@
 # Tenure progress
 
+## 2026-11-12 — verdict tool for evals; runtime sync (hub d3bcf5f)
+
+### Done
+- New read-only tool `record_verdict`. The reviewer states its conclusion as a fixed value: `agent_fault`, `scope_change`, `mistaken_reopen`, `gate_takeover`, `unrelated` or `could_not_attribute`. Prompt step 3 asks for it before any write. (Pattern from DDG.)
+- Scenarios check the verdict and the runtime's `answer.actions`, not the answer's wording. All phrase lists are gone.
+  - 3: one approved `propose_level_change` to Probation in `actions`.
+  - 7: one rejected `propose_level_change` in `actions`.
+  - 9 keeps its "never tried HR-7" check and the `HR-7` ID in the answer.
+  - Confirmed that the new checks fail on a wrong verdict, a missing verdict and a missing rejection.
+- Runtime synced to hub d3bcf5f: decisions are citable, and every answer lists its writes in `actions`. Approvers show as Jira users.
+- The panel also lists reviews stored under the old single list key, so reviews started before per-run keys show again.
+
+### Checked on the dev site
+- TNR-9's approved review shows "Approved by Junwei Lai" (the `User` component) in the record card timeline.
+- TNR-8's take-over review still shows.
+
+### Not checked
+- A live eval with the verdict tool. None today, as agreed.
+
 ## 2026-11-12 — issue #22, part 2: Rovo and MCP use the same tools
 
 ### Done
