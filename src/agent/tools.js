@@ -184,10 +184,12 @@ export function makeTools({ jira, route, store }) {
     async run({ agentId, workType, level, reason }, ctx) {
       sameTarget({ agentId, workType }, ctx);
       const before = await store.record(agentId, workType);
-      if (before.level === level) return { changed: false, readBack: `Already ${level}.` };
+      // Citable, so the final answer can state the proposal (the runtime drops uncited claims).
+      const cite = ctx.cite(`level:${workType}`);
+      if (before.level === level) return { cite, changed: false, readBack: `Already ${level}.` };
       // This runs only after the runtime's approval gate; ctx.approvedBy is who approved it.
       const after = await store.setLevelOverride(agentId, workType, { level, reason: trim(reason, 600), by: ctx.approvedBy ?? `run:${ctx.runId}`, id: ctx.idempotencyKey });
-      return { changed: true, from: before.level, to: after.level, readBack: summary(after, workType) };
+      return { cite, changed: true, from: before.level, to: after.level, readBack: summary(after, workType) };
     },
   };
 

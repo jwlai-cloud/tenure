@@ -2,6 +2,12 @@
 
 ## 2026-11-12 — judge path for the Outcome Reviewer (part of #11)
 
+### Third live eval (prompt fix: state rejected writes and unread items)
+- **6/10, $0.50.** Scenario 9 now passes: the answer names HR-7 as not read.
+- 3 and 7: correct calls (proposal made; in 7 rejected), but the final answer leaves the proposal out. Likely cause: `propose_level_change` returned no citation, and a rejected call returns no result at all. The runtime drops claims that have no valid citation, so a sentence about the proposal could not survive. Fixed for approved proposals (the tool now returns a citation). Rejected writes need a runtime change (told the coordinator). Dropped claims are now logged, so the next run can confirm this.
+- 6 and 10: behaviour correct, phrase checks missed. 6 named the gate workaround without the word "Probation"; 10 said "could not be attributed". Not changed.
+- No re-run.
+
 - README: the judge path now shows the reviewer.
   - Step 4: taking work over from a gated agent starts a review that records nothing.
   - Step 6: reopen with a comment, approve on the record card, see the read-back.
