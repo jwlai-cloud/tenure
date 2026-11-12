@@ -1,8 +1,9 @@
-// "Load demo data" (shared ADR 0003). Three short steps, each well under the 25 s resolver limit.
+// "Load demo data" (shared ADR 0003). Four short steps, each well under the 25 s resolver limit.
 // Safe to run twice: the seeded history is replaced, work items are added again.
 import { asUser, route, jira } from './atlassian.js';
 import { addSignal, clearAgent } from './store.js';
 import { findTestAgent, TEST_AGENT_NAME } from './tenure.js';
+import { addGate } from './lib/gate.js';
 
 export const PROJECT_KEY = 'TNR';
 
@@ -82,4 +83,36 @@ export async function demoIssues() {
     out.push({ key: created.key, summary: i.summary, workType: i.labels[0] });
   }
   return out;
+}
+
+// Step 4: add the Tenure gate to every transition into a Done status in the project's
+// workflows (issue #2). Needs a Jira admin. Safe to run twice: skips transitions that have it.
+// `gateKey` is the validator's extension ARI, e.g. ari:cloud:ecosystem::extension/<app>/<env>/static/tenure-gate.
+export async function demoGate({ gateKey }) {
+  const user = asUser();
+  const project = await jira(user, route`/rest/api/3/project/${PROJECT_KEY}`);
+  const schemes = await jira(user, route`/rest/api/3/workflowscheme/project?projectId=${project.id}`);
+  const scheme = schemes.values?.[0]?.workflowScheme;
+  const names = [...new Set([scheme?.defaultWorkflow, ...Object.values(scheme?.issueTypeMappings ?? {})].filter(Boolean))];
+  if (!names.length) throw new Error(`No workflow found for project ${PROJECT_KEY}.`);
+  const found = await jira(user, route`/rest/api/3/workflows?expand=values.transitions`, { body: { workflowNames: names } });
+  // Only touch workflows that this project alone uses: the gate must not land on other projects.
+  const own = [];
+  const skipped = [];
+  for (const w of (found.workflows ?? []).filter((x) => names.includes(x.name))) {
+    const usage = await jira(user, route`/rest/api/3/workflow/${w.id}/projectUsages`).catch(() => null);
+    const ids = usage?.projects?.values?.map((p) => String(p.id));
+    if (ids && ids.every((id) => id === String(project.id))) own.push(w);
+    else skipped.push(w.name);
+  }
+  const { workflows, changed, doneTransitions } = addGate({ statuses: found.statuses, workflows: own }, gateKey);
+  if (changed) {
+    await jira(user, route`/rest/api/3/workflows/update`, {
+      body: {
+        statuses: found.statuses.map(({ id, name, statusCategory, statusReference, description }) => ({ id, name, statusCategory, statusReference, description })),
+        workflows,
+      },
+    });
+  }
+  return { workflows: own.map((w) => w.name), skipped, added: changed, doneTransitions };
 }

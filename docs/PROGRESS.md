@@ -1,5 +1,28 @@
 # Tenure progress
 
+## 2026-11-12 — issue #2: the autonomy gate is set up by Load demo data
+
+### Done
+- Load demo data has a fourth step: add the Tenure gate to every transition into a Done status in the TNR workflows. It skips transitions that already have it.
+- How (found on the site, not in the docs):
+  - `POST /rest/api/3/workflows` with `expand=values.transitions` reads the workflow.
+  - `POST /rest/api/3/workflows/update` writes it back.
+  - A Forge validator is stored as `ruleKey: forge:expression-validator` with `parameters: { key: <extension ARI of tenure-gate>, config: "", id: <uuid> }`.
+  - The extension ARI comes from the calling module's `localId` with the module key swapped.
+- If the user is not a Jira admin, the step fails on its own and shows the manual steps. The rest of the demo still loads.
+- 3 new unit tests (18 in total).
+
+### Checked on the dev site (Browser pane)
+- Removed the gate from TNR's Done transition through the same API.
+- Clicked Load demo data. It said "Tenure gate added to the Done transition" and created TNR-5 to TNR-7.
+- The workflow has `Done: forge:expression-validator`. Moving TNR-1 to Done returned 400 with the Tenure message.
+
+- After the review fixes, a second run said "Tenure gate already on the Done transition" (TNR-8 to TNR-10 created).
+- The step only changes workflows that the TNR project alone uses (`GET /rest/api/3/workflow/{id}/projectUsages`). A shared workflow is left alone, and the manual steps are shown instead.
+
+### Not checked
+- A non-admin user, a shared workflow, and a team-managed project.
+
 ## 2026-11-12 — issue #20: check_autonomy scores the calling agent
 
 ### Done
@@ -75,7 +98,6 @@
 
 ### Not built
 - Bitbucket merge check (ADR 0002 layer 3) and PR signals (merged, changes requested, reverted, build failed). Scoring already accepts these signal types.
-- Adding the validator to the workflow in "Load demo data". It is a manual step today. The workflows REST API might do it; not tried.
 - Tenure Reviewer agent and promotion proposals (PRD "Should").
 - README with judge steps.
 
