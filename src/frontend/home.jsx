@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import ForgeReconciler, { Text, Stack, Inline, Button, SectionMessage, Spinner, Heading, Lozenge, DynamicTable, Code } from '@forge/react';
+import ForgeReconciler, { Text, Stack, Inline, Button, SectionMessage, Spinner, Heading, Lozenge, DynamicTable, Code, Textfield, Label } from '@forge/react';
 import { invoke } from '@forge/bridge';
 
 const APPEARANCE = { Probation: 'removed', Supervised: 'moved', Trusted: 'success' };
@@ -8,6 +8,17 @@ const App = () => {
   const [state, setState] = useState(null);
   const [error, setError] = useState(null);
   const [progress, setProgress] = useState(null);
+  const [repo, setRepo] = useState('');
+  const [hook, setHook] = useState(null);
+  const [hookError, setHookError] = useState(null);
+  const connect = async (rotate = false) => {
+    setHookError(null);
+    try {
+      setHook(await invoke('bitbucketSetup', { repo, rotate, projectKey: state?.projectKey }));
+    } catch (e) {
+      setHookError(e.message ?? String(e));
+    }
+  };
   const load = () => invoke('getHome').then(setState).catch((e) => setError(e.message ?? String(e)));
   useEffect(() => void load(), []);
 
@@ -61,6 +72,26 @@ const App = () => {
         {progress && <Text>{progress}</Text>}
       </Inline>
       <DynamicTable head={{ cells: [{ content: 'Agent' }, { content: 'Work type' }, { content: 'Level' }, { content: 'Record' }] }} rows={rows} emptyView="No agent history yet. Load demo data or assign work to an agent." />
+      <Stack space="space.100">
+        <Heading as="h4">Bitbucket pull requests (optional)</Heading>
+        <Text>Tenure can learn from pull requests: merged with no changes requested, changes requested, reverted, or a failed build after merge. Bitbucket sends each event to Tenure, signed with a secret. The pull request's branch or title must name the work item, for example TNR-8-add-index. Jira admins only.</Text>
+        <Label labelFor="bb-repo">Repository (workspace/repository)</Label>
+        <Textfield id="bb-repo" defaultValue={repo} onChange={(e) => setRepo(e.target.value)} placeholder="one-atlas-vzzq/pump-firmware" />
+        <Inline space="space.100">
+          <Button onClick={() => connect(false)} isDisabled={!repo.trim()}>Connect to {state?.projectKey ?? 'TNR'}</Button>
+          {hook && <Button appearance="subtle" onClick={() => connect(true)}>New secret</Button>}
+        </Inline>
+        {hookError && <SectionMessage appearance="error" title="Could not connect"><Text>{hookError}</Text></SectionMessage>}
+        {hook && (
+          <SectionMessage appearance="information" title={`In Bitbucket: ${hook.repo} → Repository settings → Webhooks → Add webhook`}>
+            <Text>URL: <Code>{hook.url}</Code></Text>
+            <Text>Secret: <Code>{hook.secret}</Code></Text>
+            <Text>Triggers: Repository push; Pull request merged and changes requested; Build status created and updated.</Text>
+            <Text>Connected projects: {hook.projectKeys.join(', ')}. Last event: {hook.lastEvent ? `${hook.lastEvent.eventKey} at ${hook.lastEvent.at}` : 'none yet'}.</Text>
+          </SectionMessage>
+        )}
+      </Stack>
+
       <Stack space="space.050">
         <Heading as="h4">Agent identity check</Heading>
         <Text>Test agent account: {state?.testAgent ? <Code>{`${state.testAgent.accountId} accountType=${state.testAgent.accountType} appType=${state.testAgent.appType}`}</Code> : 'not found yet'}</Text>

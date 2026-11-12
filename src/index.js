@@ -9,6 +9,15 @@ import { gateKeyFrom } from './lib/gate.js';
 
 import { reviewer, briefer, reviewsFor, runBelongsTo, frontDoor, afterStep, latestBrief } from './agent/index.js';
 
+import { onBitbucket, handleBitbucket, bitbucketSetup } from './webhook.js';
+
+export { onBitbucket };
+export const tenureJob = async (event) => {
+  const body = event?.body ?? event;
+  if (body?.type === 'bitbucket') return handleBitbucket(body);
+  console.warn(`unknown job type ${body?.type}`);
+};
+
 const resolver = new Resolver();
 
 const issueKeyOf = (context) => {
@@ -49,6 +58,8 @@ const decide = (action) => async ({ payload, context }) => {
 };
 resolver.define('approveReview', decide('approve'));
 resolver.define('rejectReview', decide('reject'));
+
+resolver.define('bitbucketSetup', ({ payload }) => bitbucketSetup({ projectKey: String(payload?.projectKey ?? PROJECT_KEY).toUpperCase(), repo: payload?.repo, rotate: payload?.rotate === true }));
 
 resolver.define('getHome', async () => ({
   records: (await allRecords()).map((r) => ({ ...card(r, r.workType), workType: r.workType })),

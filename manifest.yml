@@ -150,10 +150,24 @@ modules:
         - avi:jira:assigned:issue
         - avi:jira:updated:issue
   consumer:
+    - key: tenure-jobs-consumer
+      queue: tenure-jobs
+      function: tenure-job
     - key: agent-steps-consumer
       queue: agent-steps
       function: agent-step
   webtrigger:
+    - key: tenure-bitbucket-hook
+      function: bitbucket-hook
+      # static keeps the app eligible for Runs on Atlassian: the handler only picks an output.
+      response:
+        type: static
+        outputs:
+          - { key: queued, statusCode: 202, contentType: text/plain, body: Queued }
+          - { key: ignored, statusCode: 202, contentType: text/plain, body: Event ignored }
+          - { key: unauthorized, statusCode: 401, contentType: text/plain, body: Bad signature }
+          - { key: bad-request, statusCode: 400, contentType: text/plain, body: Bad request }
+          - { key: error, statusCode: 500, contentType: text/plain, body: Could not queue }
     - key: live-evals
       function: run-live-eval
       response:
@@ -163,6 +177,10 @@ modules:
           - { key: fail, statusCode: 200, contentType: application/json, body: '{"pass":false}' }
           - { key: end, statusCode: 404, contentType: application/json, body: '{"end":true}' }
   function:
+    - key: bitbucket-hook
+      handler: index.onBitbucket
+    - key: tenure-job
+      handler: index.tenureJob
     - key: run-live-eval
       handler: live-evals.liveEvals
     - key: agent-step

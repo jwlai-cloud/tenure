@@ -1,5 +1,47 @@
 # Tenure progress
 
+## 2026-11-12 — issue #22: PR signals from a signed Bitbucket webhook (ADR 0011)
+
+### Done
+- `src/webhook.js` and `src/lib/bitbucket.js` (Provenance ADR 0006 design):
+  - static web trigger with an HMAC check and a per-repository secret;
+  - the body must agree with the event key;
+  - each delivery handled once;
+  - queue job `tenure-jobs`, one at a time.
+- Signals by rule: `merged_clean`, `changes_requested`, `reverted` (revert commit naming the PR), `build_failed` (failed status on the merge commit). Each is credited to the AI assignee of the work item named in the branch or title, in projects an admin connected.
+- Apps → Tenure: "Bitbucket pull requests" section. A Jira admin connects a repository and gets the URL, secret and Bitbucket steps.
+- #6 (merge check) closed as not planned (ADR 0011).
+- 6 new tests (62 in total).
+
+### Checked on the dev site
+- Connected `one-atlas-vzzq/pump-firmware` to TNR on Apps → Tenure: URL and secret shown.
+- Posted test deliveries to the deployed trigger:
+  - unsigned → 401, wrong signature → 401, GET → 400;
+  - signed merge of PR #901 (branch `TNR-9-readme-node22`) → `merged_clean` for Tenure Test Agent on TNR-9;
+  - the same delivery again, and the same body under another event key → ignored, no second signal;
+  - signed push with 'Revert "Merged in TNR-9-readme-node22 (pull request #901)"' → `reverted`.
+- The secret was shown in my tool output during the test, so I made a new one with "New secret". The old one now gets 401.
+- Test PRs #901–#903 are synthetic. Their signals are in the dev ledger for docs work.
+- After the security review: the page computed the HMAC for fixed bodies, so the new secret was never shown to me, and I posted them:
+  - two reviewers' change requests on PR #903 in the same minute → two `changes_requested` signals;
+  - merge of PR #902 → `merged_clean`;
+  - revert commit pushed to `feature/spoof` → ignored; the same commit pushed to `main` (the merge destination) → one `reverted`.
+- Review fixes:
+  - a failed queue push releases the delivery key;
+  - a PR first seen without an AI assignee isn't stored, so later events can still link it;
+  - Jira or storage errors in the job retry through the queue (`InvocationError`);
+  - reverts must use Bitbucket's exact form, land on the merge's destination branch and name the same source branch;
+  - per-reviewer IDs use the account ID, and ID-carrying signals skip the 60-second window;
+  - replay hashing ignores a trailing newline;
+  - PR records expire after 180 days;
+  - changes requested must come from an open PR;
+  - the setup button sends its project key.
+- Known limits are in ADR 0011: attribution is by the work item's AI assignee, not the PR author, and anyone who can push to the merge's destination branch can write a revert commit.
+
+### Not checked
+- A real Bitbucket delivery. It needs the user to add the webhook and open a PR. The field names are from memory; the first delivery logs them.
+- `changes_requested` and `build_failed` from real events (unit-tested only).
+
 ## 2026-11-12 — issue #23: mission brief agent; quick #11 check
 
 ### Done

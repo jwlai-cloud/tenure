@@ -12,7 +12,9 @@ export async function addSignal({ agentId, agentName, workType, type, issueKey, 
   const key = pairKey(agentId, workType);
   const rec = (await kvs.get(key)) ?? { agentId, agentName, workType, signals: [] };
   // Same signal for the same work item twice in a minute = duplicate trigger delivery.
-  if (rec.signals.some((s) => s.type === type && s.issueKey === issueKey && Math.abs(Date.parse(s.at) - Date.parse(at)) < 60_000)) return rec;
+  // Without an ID: the same signal for the same work item twice in a minute is a duplicate trigger
+  // delivery. With an ID, the ID alone decides (two reviewers can request changes in the same minute).
+  if (!id && rec.signals.some((s) => s.type === type && s.issueKey === issueKey && Math.abs(Date.parse(s.at) - Date.parse(at)) < 60_000)) return rec;
   if (id && rec.signals.some((s) => s.id === id)) return rec; // retried agent tool call
   rec.agentName = agentName || rec.agentName;
   rec.signals = [...rec.signals, { type, issueKey, note, at, ...(id ? { id } : {}), ...(evidence ? { evidence } : {}), ...(source ? { source } : {}), ...(approvedBy ? { approvedBy } : {}) }].slice(-MAX_SIGNALS);
