@@ -15,6 +15,9 @@ The second open question was whether thresholds (minimum samples, Probation belo
 ## Decision
 
 - **A completion counts only once it has stood for 14 days** with no `reopened` or `taken_over` signal for the same work item after it. Until then it is *pending*. After such a failure it is *void*, and only the failure counts.
+- A reopen or take-over signal is dated at the event, not at the lead's approval, so work the agent re-finished meanwhile is not voided by it.
+- A lead-approved level (ADR 0008) is not ended by a completion until that completion counts.
+- Other failures on the same key (changes requested, build failed) count as failures but do not void the completion.
 - This is computed when the record is read (`completionState` in `lib/score.js`). There is no scheduled job, and nothing is rewritten in storage.
 - The record line says what is pending, for example "6 clean docs outcomes in a row. Trusted. 1 more finished, waiting out the 14-day check."
 - A signal with no usable date counts at once, so nothing stays pending forever.

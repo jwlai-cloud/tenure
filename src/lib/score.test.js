@@ -87,3 +87,23 @@ test('a completion counts only after 14 days with no later failure on the same i
   assert.equal(r.pending, 1);
   assert.match(summary(r, 'docs'), /1 more finished, waiting out the 14-day check/);
 });
+
+import { effectiveLevel } from './score.js';
+test('a re-finished item counts again: only a failure after a completion voids it', () => {
+  const at = (d) => `2026-11-${String(d).padStart(2, '0')}T00:00:00Z`;
+  // Done day 1, reopened day 2 (dated at the event), done again day 3.
+  const r = score([{ type: 'completed', issueKey: 'A', at: at(1) }, { type: 'reopened', issueKey: 'A', at: at(2) }, { type: 'completed', issueKey: 'A', at: at(3) }]);
+  assert.equal(r.counts.completed, 1);
+  assert.equal(r.counts.reopened, 1);
+});
+test('changes requested does not void a completion', () => {
+  const r = score([{ type: 'completed', issueKey: 'A', at: '2026-11-01T00:00:00Z' }, { type: 'changes_requested', issueKey: 'A', at: '2026-11-02T00:00:00Z' }]);
+  assert.equal(r.counts.completed, 1);
+});
+test('an approved level holds through a completion that does not count yet', () => {
+  const override = { level: 'Supervised', at: '2026-11-25T00:00:00Z' };
+  const pending = [{ type: 'completed', issueKey: 'A', at: '2026-11-26T00:00:00Z' }];
+  assert.equal(effectiveLevel({ level: 'Probation' }, override, pending, NOW).level, 'Supervised');
+  const counted = [{ type: 'completed', issueKey: 'A', at: '2026-11-12T00:00:00Z' }]; // counts from 26 Nov, after the override
+  assert.equal(effectiveLevel({ level: 'Probation' }, override, counted, NOW).level, 'Probation');
+});

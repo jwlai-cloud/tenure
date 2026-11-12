@@ -33,10 +33,10 @@ export const isRisky = (workType) => RISKY.includes(norm(workType));
 // A completion counts only once it has stood for 14 days with no reopen or take-over of the same
 // work item after it (ADR 0010). Until then it is pending; after a later failure it is void.
 export const SETTLE_MS = 14 * 24 * 3600 * 1000;
-const BAD_TYPES = Object.keys(WEIGHTS).filter((k) => WEIGHTS[k] < 0);
+const VOIDS_COMPLETION = ['reopened', 'taken_over'];
 
 export function completionState(s, signals, now) {
-  const failedLater = s.issueKey && signals.some((x) => BAD_TYPES.includes(x.type) && x.issueKey === s.issueKey && String(x.at) > String(s.at));
+  const failedLater = s.issueKey && signals.some((x) => VOIDS_COMPLETION.includes(x.type) && x.issueKey === s.issueKey && String(x.at) > String(s.at));
   if (failedLater) return 'void';
   const at = Date.parse(s.at);
   return Number.isNaN(at) || now - at >= SETTLE_MS ? 'counted' : 'pending'; // no usable date: count it, never pending forever
@@ -119,11 +119,13 @@ export function isReopen({ fromCategory, toCategory, doneAt, now }) {
 // A lead-approved level (from an Outcome Reviewer proposal) wins over the computed one,
 // until a newer observed signal arrives after it. Then the numbers speak again.
 // ponytail: "any newer signal clears it" is the simplest expiry. Add a hold period if leads ask.
-export function effectiveLevel(computed, override, signals = []) {
+export function effectiveLevel(computed, override, signals = [], now = Date.now()) {
   if (!override || !LEVELS.includes(override.level)) return { ...computed, computedLevel: computed.level };
   // Only outcomes observed in Jira end an approved level. A signal an agent wrote does not:
-  // otherwise an agent could clear a lead's decision on its own.
-  const newer = signals.some((x) => x.source !== 'agent' && String(x.at) > String(override.at));
+  // otherwise an agent could clear a lead's decision on its own. A completion ends it only once it
+  // counts, i.e. from 14 days after it (ADR 0010).
+  const effectiveAt = (x) => (x.type === 'completed' ? (completionState(x, signals, now) === 'counted' ? new Date(Date.parse(x.at) + SETTLE_MS).toISOString() : null) : String(x.at));
+  const newer = signals.some((x) => x.source !== 'agent' && effectiveAt(x) !== null && effectiveAt(x) > String(override.at));
   if (newer) return { ...computed, computedLevel: computed.level };
   return { ...computed, level: override.level, computedLevel: computed.level, approvedBy: override.by ?? null };
 }
