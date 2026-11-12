@@ -17,6 +17,9 @@
 ### Not checked
 - `agentName` from an MCP client outside Rovo (#5 needs the admin toggle).
 
+### Known gap
+- Agents with no Jira account (e.g. Claude Code) get a name-only ledger ID. No signals reach it yet, so they stay Supervised with "not enough history" until real outcomes are wired in (#21).
+
 ## 2026-11-12 — issue #1: Rovo Chat check of get_mission_brief and report_run
 
 ### Checked on the dev site

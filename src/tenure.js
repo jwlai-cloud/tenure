@@ -220,6 +220,7 @@ export async function getMissionBrief(client, issueKey) {
 
 // Resolve an agent named by the caller to a ledger ID: our test agent, another Jira agent
 // account with that display name, or a name-only ID for agents outside Jira.
+// Returns null if the lookup failed, so the caller can fail closed (never a softer answer).
 async function agentByName(client, issueKey, name) {
   if (name.toLowerCase() === TEST_AGENT_NAME.toLowerCase()) {
     const found = await findTestAgent(client, issueKey.split('-')[0]);
@@ -227,11 +228,14 @@ async function agentByName(client, issueKey, name) {
   }
   try {
     const users = await jira(client, route`/rest/api/3/user/assignable/search?issueKey=${issueKey}&query=${name}&maxResults=20`);
-    const hit = (users ?? []).find((u) => u.appType === 'agent' && u.displayName.toLowerCase() === name.toLowerCase());
+    const hit = (users ?? []).find((u) => u.appType === 'agent' && u.displayName?.toLowerCase() === name.toLowerCase());
     if (hit) return { accountId: hit.accountId, name: hit.displayName };
   } catch (e) {
     console.warn(`agent lookup by name failed: ${e.message}`);
+    return null;
   }
+  // ponytail: name-only agents (e.g. Claude Code over MCP) get no signals yet, so they stay
+  // Supervised with "not enough history" until PR outcomes are wired in (#21).
   return { accountId: nameId(name), name };
 }
 
@@ -248,6 +252,7 @@ export async function checkAutonomy(client, { issueKey, action, agentAccountId, 
     };
   }
   const agent = pick.by === 'name' ? await agentByName(client, issue.key, pick.name) : pick;
+  if (!agent) return { decision: 'require_review', reason: `Tenure could not look up agent "${pick.name}". Ask a human before you ${action}.`, workType, workItem: issue.key };
   const rec = await record(agent.accountId, workType);
   const name = rec.agentName ?? agent.name ?? agent.accountId;
   const d = decide(rec.level, action, workType);
