@@ -35,6 +35,8 @@ export const reviewer = createAgent({
   queue: new Queue({ key: 'agent-steps' }),
 });
 
+const onceKey_ = (input, onceKey) => `review-once:${input.issueKey}:${onceKey}`;
+
 // One key per run, listed by prefix: no shared list to race on. Run IDs sort newest first.
 const runKey = (issueKey, runId) => `reviews:${issueKey}:${runId}`;
 
@@ -43,12 +45,18 @@ const runKey = (issueKey, runId) => `reviews:${issueKey}:${runId}`;
 // -> runId, or null when this event already has a review.
 export async function startReview(input, onceKey) {
   try {
-    await kvs.set(`review-once:${input.issueKey}:${onceKey}`, true, { keyPolicy: 'FAIL_IF_EXISTS', ttl: { value: 30, unit: 'DAYS' } });
+    await kvs.set(onceKey_(input, onceKey), true, { keyPolicy: 'FAIL_IF_EXISTS', ttl: { value: 30, unit: 'DAYS' } });
   } catch (e) {
     console.log(`review already started for ${input.issueKey} ${onceKey}: ${e.message}`);
     return null;
   }
-  const { runId } = await reviewer.start({ goal: reviewGoal(input), input });
+  let runId;
+  try {
+    ({ runId } = await reviewer.start({ goal: reviewGoal(input), input })); // throws if the first step can't be queued
+  } catch (e) {
+    await kvs.delete(onceKey_(input, onceKey)).catch(() => {}); // let a later delivery try again
+    throw e;
+  }
   await kvs.set(runKey(input.issueKey, runId), { at: new Date().toISOString(), event: input.event }).catch((e) => console.warn(`could not list run ${runId}: ${e.message}`));
   return runId;
 }

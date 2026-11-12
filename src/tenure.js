@@ -165,7 +165,7 @@ async function onTakenOver(issueId, item, changelogId) {
     const agentName = (await getUser(asApp(), fromId)).name ?? fromId;
     await startReview({ issueKey: issue.key, agentId: fromId, agentName, workType: workTypeOf(issue), event: 'taken_over' }, `taken_over:${changelogId ?? `${fromId}>${toId}`}`);
   } catch (e) {
-    console.warn(`take-over review could not start for ${issue.key}: ${e.message}`); // no rule fallback: a take-over alone proves nothing
+    console.warn(`take-over review could not start for work item ${issueId}: ${e.message}`); // no rule fallback: a take-over alone proves nothing
   }
 }
 
