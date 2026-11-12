@@ -166,7 +166,8 @@ export async function runTestAgent(issueId) {
   } catch (e) {
     console.warn(`could not start ${issue.key}: ${e.message}`);
   }
-  await setRun(issue.key, { by: TEST_AGENT_NAME, plan: value.plan, steps: value.steps, decision: d, source, at: new Date().toISOString() });
+  // Keep runs reported through report_run; only the test agent's own fields change.
+  await setRun(issue.key, { ...((await getRun(issue.key)) ?? {}), by: TEST_AGENT_NAME, plan: value.plan, steps: value.steps, decision: d, source, at: new Date().toISOString() });
   const paras = [
     [{ text: `${TEST_AGENT_NAME} picked this up${moved ? ` and moved it to ${moved}` : ''}.` }],
     [`Plan: ${value.plan}`],
@@ -226,6 +227,7 @@ export async function checkAutonomy(client, { issueKey, action, agentAccountId }
 export async function reportRun(client, { issueKey, summary: text, prLink, testsRun }, accountId) {
   const issue = await getIssue(client, issueKey);
   const run = { summary: String(text ?? '').slice(0, 1000), prLink: prLink ? String(prLink).slice(0, 500) : null, testsRun: testsRun ? String(testsRun).slice(0, 500) : null, reportedBy: accountId ?? null, at: new Date().toISOString() };
+  if (!run.summary.trim()) return { error: 'Give a one or two sentence summary of the run.' };
   const prev = (await getRun(issue.key)) ?? {};
   await setRun(issue.key, { ...prev, reported: [...(prev.reported ?? []), run].slice(-10) });
   const paras = [[{ text: 'Agent run reported to Tenure.' }], [run.summary]];
