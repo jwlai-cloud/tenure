@@ -12,7 +12,7 @@ Tenure is a Forge app on Jira. Its tools are available in Rovo, and to outside a
 ## Rules
 
 1. **Before you start** work on a Jira work item, call `get_mission_brief` with its key. Read the goal, the constraints and `pastFailures`. Do not repeat a past failure.
-2. **Before each risky step**, call `check_autonomy` with the work item key and the step:
+2. **Before each risky step**, call `check_autonomy` with the work item key, your name as `agentName` (e.g. `Claude Code`) and the step:
    - `open_pr`: open a pull request
    - `merge`: merge it
    - `migrate`: change a database schema or data
@@ -31,7 +31,7 @@ Tenure blocks the move to Done in Jira for agents on Probation, and the merge on
 ## Example
 
 ```
-check_autonomy({ issueKey: "TNR-1", action: "migrate" })
+check_autonomy({ issueKey: "TNR-1", agentName: "Tenure Test Agent", action: "migrate" })
 → { decision: "denied", level: "Probation", workType: "migration",
     reason: "On probation for migration work: you may not migrate. Open a draft PR and hand it to a human.",
     record: "2 reverted of 5 migration outcomes. Probation." }

@@ -8,6 +8,7 @@ import { asApp, route, jira, getIssue, addComment, adfText } from './atlassian.j
 import { addSignal, record, allRecords, getDoneAt, setDoneAt, setRun, getRun, getMeta, setMeta, kvs } from './store.js';
 import { workTypeOf, decide, blocksDone, summary, isReopen } from './lib/score.js';
 import { missionBrief } from './lib/brief.js';
+import { pickAgent, nameId } from './lib/agent.js';
 
 export const TEST_AGENT_NAME = 'Tenure Test Agent';
 const llm = createLlm({ chat, store: kvs, dailyCap: 50 });
@@ -217,11 +218,40 @@ export async function getMissionBrief(client, issueKey) {
   return missionBrief({ issue, text: adfText(issue.description), workType, records: (await allRecords()).filter((r) => r.workType === workType) });
 }
 
-export async function checkAutonomy(client, { issueKey, action, agentAccountId }) {
-  const { issue, workType, agent, rec } = await issueRecord(client, issueKey, agentAccountId);
-  if (!agent) return { decision: 'require_review', reason: `${issue.key} is not assigned to anyone. Assign it to the agent first.`, workType };
+// Resolve an agent named by the caller to a ledger ID: our test agent, another Jira agent
+// account with that display name, or a name-only ID for agents outside Jira.
+async function agentByName(client, issueKey, name) {
+  if (name.toLowerCase() === TEST_AGENT_NAME.toLowerCase()) {
+    const found = await findTestAgent(client, issueKey.split('-')[0]);
+    if (found) return { accountId: found.accountId, name: TEST_AGENT_NAME };
+  }
+  try {
+    const users = await jira(client, route`/rest/api/3/user/assignable/search?issueKey=${issueKey}&query=${name}&maxResults=20`);
+    const hit = (users ?? []).find((u) => u.appType === 'agent' && u.displayName.toLowerCase() === name.toLowerCase());
+    if (hit) return { accountId: hit.accountId, name: hit.displayName };
+  } catch (e) {
+    console.warn(`agent lookup by name failed: ${e.message}`);
+  }
+  return { accountId: nameId(name), name };
+}
+
+export async function checkAutonomy(client, { issueKey, action, agentAccountId, agentName }) {
+  const issue = await getIssueWithAgent(client, issueKey);
+  const workType = workTypeOf(issue);
+  const pick = pickAgent({ agentAccountId, agentName, assignee: issue.assignee });
+  if (!pick) {
+    return {
+      decision: 'require_review',
+      reason: `${issue.key} is not assigned to an AI agent. Pass agentName (your name) so Tenure can check your record.`,
+      workType,
+      workItem: issue.key,
+    };
+  }
+  const agent = pick.by === 'name' ? await agentByName(client, issue.key, pick.name) : pick;
+  const rec = await record(agent.accountId, workType);
+  const name = rec.agentName ?? agent.name ?? agent.accountId;
   const d = decide(rec.level, action, workType);
-  return { ...d, agent: rec.agentName ?? agent.name, level: rec.level, workType, record: summary(rec, workType), workItem: issue.key };
+  return { ...d, agent: name, level: rec.level, workType, record: summary(rec, workType), workItem: issue.key };
 }
 
 export async function reportRun(client, { issueKey, summary: text, prLink, testsRun }, accountId) {

@@ -59,6 +59,11 @@ modules:
           type: string
           required: false
           description: The agent's Atlassian account ID. Defaults to the work item's assignee.
+        agentName:
+          title: Agent name
+          type: string
+          required: false
+          description: Your name as an agent, e.g. Tenure Test Agent or Claude Code. Tenure scores this agent. Without it, Tenure scores the assignee if it is an AI agent.
     - key: report-run
       name: report_run
       function: actions

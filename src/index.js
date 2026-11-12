@@ -51,7 +51,7 @@ export async function actions(payload, context) {
     let result;
     if (moduleKey.includes('check-autonomy') || payload.action) {
       tool = 'check_autonomy';
-      result = await t.checkAutonomy(asUser(), { issueKey, action: payload.action, agentAccountId: payload.agentAccountId });
+      result = await t.checkAutonomy(asUser(), { issueKey, action: payload.action, agentAccountId: payload.agentAccountId, agentName: payload.agentName });
     } else if (moduleKey.includes('report-run') || payload.summary) {
       tool = 'report_run';
       result = await t.reportRun(asUser(), { ...payload, issueKey }, context?.principal?.accountId ?? payload?.context?.accountId);
@@ -60,7 +60,7 @@ export async function actions(payload, context) {
       result = await t.getMissionBrief(asUser(), issueKey);
     }
     // One line per tool call, so a Rovo or MCP session can be traced in `forge logs`.
-    console.log(`tool ${tool} ${issueKey} action=${payload.action ?? '-'} -> ${result.decision ?? result.level ?? (result.recorded ? 'recorded' : 'ok')}`);
+    console.log(`tool ${tool} ${issueKey} action=${payload.action ?? '-'} agent=${result.agent ?? '-'} -> ${result.decision ?? result.level ?? (result.recorded ? 'recorded' : 'ok')}`);
     return result;
   } catch (e) {
     console.error(`action ${moduleKey} failed: ${e.message}`);
