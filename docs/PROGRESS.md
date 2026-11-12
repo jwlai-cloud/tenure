@@ -23,6 +23,7 @@
 ### Not checked on the site
 - A model timeout or error. It leads to `failed` and takes the same fallback path (unit-tested). There is no cheap way to force a model failure on Forge.
 
+
 ## 2026-11-12 — issue #9: the gate on a team-managed project
 
 ### Checked on the dev site (Browser pane)
