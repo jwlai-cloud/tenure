@@ -1,5 +1,13 @@
 # Tenure progress
 
+## 2026-11-12 — issue #19: scope review
+
+- PRD scope rewritten around the demo moment: an agent with a broken migration is blocked, and a reopen is reviewed and approved.
+- **Cut** ("What's next"): the Bitbucket merge check (#6), the weekly Confluence review page, the Teamwork Graph connector, the live trust board and the incident signal.
+- **Kept as Should:** Bitbucket PR signals (optional for judges).
+- Home page: removed the spike's "Agent identity check" section (raw account IDs), which crowded the judge path.
+- Demo script opens on the incident (past-winners note).
+
 ## 2026-11-12 — #12 prep: Load demo data on a site with existing projects
 
 - Load demo data reuses a project only if its name is exactly "Tenure Demo" or "Tenure Demo (KEY)". Someone else's TNR is left alone, and the next free key of TNR, TNRD, TNR2 and TNR3 is used. If the name "Tenure Demo" is taken, the project is named "Tenure Demo (KEY)". The chosen key is remembered for the later steps, the home page and the Bitbucket setup.

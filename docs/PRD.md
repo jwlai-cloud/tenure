@@ -59,27 +59,32 @@ Score is kept per agent per **work type** (label or component, e.g. `migration`,
 
 ## Scope
 
-**Must (core, never cut)**
-- Ledger of agent runs and signals, per agent per work type
-- Issue panel record card
-- Jira workflow validator gate (works on every judge site, ADR 0002)
-- Bitbucket merge check gate, Required on a Premium trial workspace for the video (ADR 0002)
-- MCP tools: `get_mission_brief`, `check_autonomy`, `report_run`, plus open-source `skill.md`
-- Built-in Tenure test agent judges can assign work to (ADR 0003)
-- Load demo data
+Updated 2026-11-12 after the scope review (#19). Past winners did one thing well ("polish beats breadth", hub `docs/research/past-winners.md`), so anything that doesn't serve the demo moment is out.
 
-**Should**
-- Tenure Reviewer Rovo agent (promotion proposals, weekly review page in Confluence)
+**The demo moment:** an agent's migration broke production before. Now it is assigned another migration. Tenure shows its record, blocks it from closing the work, and when work is reopened an AI reviewer proposes what to record and a lead approves.
 
-**Could**
-- Teamwork Graph connector that writes agent runs into the graph
-- Live trust board with Forge Realtime
-- Incident signal
+**Must (built)**
+- Ledger of agent outcomes per agent per work type; completions count after 14 days without a later failure (ADR 0010)
+- Issue panel record card, with the mission brief and outcome reviews
+- Jira workflow validator gate, on company- and team-managed projects (ADR 0002)
+- Built-in Tenure Test Agent judges can assign work to (ADR 0003, ADR 0007)
+- Outcome Reviewer agent: investigates reopens and take-overs, proposes signals and level changes, a lead approves (ADR 0009, shared ADR 0008)
+- Mission brief agent: cited brief on assignment, served through `get_mission_brief` (#23)
+- Rovo and MCP tools on the same definitions as the agents: `get_mission_brief`, `check_autonomy`, `report_run`, `get_work_item_history`, `get_work_item_comments`, plus `skill.md`
+- Load demo data, safe on sites with existing projects (#12)
+
+**Should (built, optional for judges)**
+- Bitbucket PR signals by signed webhook (ADR 0011)
+
+**Cut for the submission ("What's next")**
+- Bitbucket merge check: needs a second app and a Premium trial (ADR 0011, #6)
+- Weekly review page in Confluence: needs a Confluence install and split storage; per-event level proposals already cover promotion
+- Teamwork Graph connector, live trust board, incident signal: none is in the demo moment
 
 ## Demo (under 5 minutes)
 
 1. **0:00** Problem, with our own numbers.
-2. **0:40** Assign a migration ticket to an agent. Record card: "2 of 5 migrations reverted. Probation."
+2. **0:40** Open on the incident: an agent's migration locked the orders table. Assign it a new migration ticket. Record card: "2 reverted of 5 migration outcomes. Probation."
 3. **1:20** Claude Code connected to Tenure's MCP endpoint asks `check_autonomy`, gets told to open a draft, pulls the mission brief.
 4. **2:20** Agent PR tries to merge. Merge check blocks it with the reason.
 5. **3:00** Clean streak on docs work. Reviewer proposes promotion. Human approves.
