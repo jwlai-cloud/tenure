@@ -1,5 +1,19 @@
 # Tenure progress
 
+## 2026-11-12 — issue #3: one output per assignment (ADR 0007)
+
+### Done
+- Removed the app-side Sonnet 5 plan, the `tenure-jobs` queue and its consumer. The app makes no model calls until the agent runtime lands (#10, #22).
+- Assignment to any agent posts one comment: level, record, the `check_autonomy` answer for finishing, and the gate warning.
+- For the Tenure Test Agent the same comment says what the rule did: moved to Done when allowed, otherwise moved to In Progress and left for a person.
+- The record card shows the last rule outcome instead of a plan.
+
+### Checked on the dev site (Browser pane)
+- Assigned TNR-8 (migration, Probation) and TNR-9 (docs, Trusted) to the test agent. Each got exactly one Tenure comment.
+  - TNR-8: "denied … moved it to In Progress and left it for a person to review and close."
+  - TNR-9: "allowed … finished it and moved it to Done."
+- Jira's own agent session still shows on TNR-8 ("Tenure Test Agent is waiting for input").
+
 ## 2026-11-12 — issue #2: the autonomy gate is set up by Load demo data
 
 ### Done
