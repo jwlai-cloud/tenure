@@ -20,11 +20,15 @@ export function defineTools(tools) {
     if (!EFFECTS.includes(t.effect)) throw new Error(`${t.name}: effect must be one of ${EFFECTS.join(', ')}`);
     if (typeof t.run !== 'function') throw new Error(`${t.name}: run must be a function`);
     if (byName.has(t.name)) throw new Error(`duplicate tool: ${t.name}`);
-    const zod = typeof t.schema?.safeParse === 'function';
-    if (zod && typeof t.schema.toJSONSchema !== 'function') throw new Error(`${t.name}: zod schemas need zod 4 (schema.toJSONSchema)`);
+    // Real zod 4 schemas only (they carry `_zod`); anything else is compiled as JSON Schema.
+    const zod = typeof t.schema?.safeParse === 'function' && typeof t.schema?._zod === 'object';
+    if (typeof t.schema?.safeParse === 'function' && (!zod || typeof t.schema.toJSONSchema !== 'function')) throw new Error(`${t.name}: zod schemas need zod 4 (schema._zod, schema.toJSONSchema)`);
     const { $schema, ...parameters } = zod ? t.schema.toJSONSchema() : (t.schema ?? {});
     if (parameters.type !== 'object') throw new Error(`${t.name}: schema must be an object schema`);
-    byName.set(t.name, { ...t, zod, parameters });
+    // A JSON Schema is compiled here, so a keyword the validator would ignore fails at startup (#26).
+    // zod schemas validate themselves.
+    const compiled = zod ? null : compile(parameters, `${t.name}: schema`);
+    byName.set(t.name, { ...t, zod, parameters, compiled });
   }
   return byName;
 }
@@ -39,21 +43,90 @@ const TYPES = {
   null: (v) => v === null,
 };
 
-// ponytail: JSON Schema subset (type, enum, required, properties, additionalProperties: false, items).
-// Other keywords are passed to the model but not enforced. Use a zod schema when you need more.
-function schemaErrors(s, v, path) {
+// Every keyword the validator enforces, and annotations it may safely ignore. Anything else fails at registration.
+export const SCHEMA_KEYWORDS = [
+  'type', 'enum', 'const', 'properties', 'required', 'additionalProperties', 'items',
+  'pattern', 'minLength', 'maxLength', 'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'minItems', 'maxItems',
+];
+const ANNOTATIONS = ['title', 'description', 'default', 'examples'];
+const UNSAFE_KEYS = ['__proto__', 'constructor', 'prototype']; // rejected in arguments unless the schema declares them
+const MAX_STRING = 100_000;
+
+function compile(s, path) {
+  const fail = (msg) => { throw new Error(`${path}: ${msg}`); };
+  if (!TYPES.object(s)) fail('must be an object');
+  for (const k of Object.keys(s)) if (!SCHEMA_KEYWORDS.includes(k) && !ANNOTATIONS.includes(k)) fail(`keyword "${k}" is not supported by the argument check; supported: ${SCHEMA_KEYWORDS.join(', ')}`);
+  if (s.type === null || (Array.isArray(s.type) && !s.type.length)) fail('type must name at least one type');
   const types = [s.type ?? []].flat();
-  if (types.length && !types.some((t) => TYPES[t]?.(v))) return [`${path}: expected ${types.join(' or ')}`];
-  if (s.enum && !s.enum.includes(v)) return [`${path}: must be one of ${s.enum.join(', ')}`];
+  for (const t of types) if (!Object.hasOwn(TYPES, t)) fail(`unknown type "${t}"`);
+  // A keyword for one type is skipped for values of another, so it needs a type that pins the value.
+  const needs = { properties: 'object', required: 'object', additionalProperties: 'object', items: 'array', minItems: 'array', maxItems: 'array', pattern: 'string', minLength: 'string', maxLength: 'string', minimum: 'number', maximum: 'number', exclusiveMinimum: 'number', exclusiveMaximum: 'number' };
+  for (const [k, t] of Object.entries(needs)) {
+    if (s[k] !== undefined && !types.some((x) => x === t || (t === 'number' && x === 'integer'))) fail(`${k} needs type "${t}"`);
+  }
+  const num = (k) => { if (s[k] !== undefined && !Number.isFinite(s[k])) fail(`${k} must be a number`); return s[k]; };
+  const count = (k) => { if (s[k] !== undefined && !(Number.isInteger(s[k]) && s[k] >= 0)) fail(`${k} must be a non-negative integer`); return s[k]; };
+  if (s.enum !== undefined && !(Array.isArray(s.enum) && s.enum.length)) fail('enum must be a non-empty array');
+  if (s.required !== undefined && !(Array.isArray(s.required) && s.required.every((x) => typeof x === 'string'))) fail('required must be an array of names');
+  if (s.additionalProperties !== undefined && typeof s.additionalProperties !== 'boolean') fail('additionalProperties must be true or false');
+  if (s.properties !== undefined && !TYPES.object(s.properties)) fail('properties must be an object');
+  if (s.items !== undefined && !TYPES.object(s.items)) fail('items must be one schema (tuples are not supported)');
+  let pattern;
+  if (s.pattern !== undefined) {
+    if (typeof s.pattern !== 'string') fail('pattern must be a string');
+    try { pattern = new RegExp(s.pattern, 'u'); } catch (e) { fail(`pattern does not compile: ${e.message}`); }
+    // ponytail: heuristic ReDoS guard (a quantified group that is itself quantified, like (a+)+). Not a full analysis.
+    if (/\([^()]*[+*][^()]*\)[+*{]/.test(s.pattern)) fail('pattern has a nested quantifier (risk of catastrophic backtracking)');
+  }
+  const properties = Object.create(null); // no prototype: a property named "constructor" is a plain key
+  for (const [k, sub] of Object.entries(s.properties ?? {})) {
+    if (k === '__proto__') fail('a property named "__proto__" is not allowed');
+    properties[k] = compile(sub, `${path}.properties.${k}`);
+  }
+  return {
+    types, pattern, properties,
+    enum: s.enum, hasConst: Object.hasOwn(s, 'const'), const: s.const,
+    required: s.required ?? [], additional: s.additionalProperties !== false,
+    items: s.items === undefined ? null : compile(s.items, `${path}.items`),
+    minLength: count('minLength'), maxLength: count('maxLength'), minItems: count('minItems'), maxItems: count('maxItems'),
+    minimum: num('minimum'), maximum: num('maximum'), exclusiveMinimum: num('exclusiveMinimum'), exclusiveMaximum: num('exclusiveMaximum'),
+  };
+}
+
+const same = (a, b) => a === b || (typeof a === 'object' && a !== null && JSON.stringify(a) === JSON.stringify(b));
+
+function schemaErrors(c, v, path) {
+  if (c.types.length && !c.types.some((t) => TYPES[t](v))) return [`${path}: expected ${c.types.join(' or ')}`];
+  if (c.enum && !c.enum.some((e) => same(e, v))) return [`${path}: must be one of ${c.enum.map((e) => JSON.stringify(e)).join(', ')}`];
+  if (c.hasConst && !same(c.const, v)) return [`${path}: must be ${JSON.stringify(c.const)}`];
   const errs = [];
+  if (typeof v === 'string') {
+    if (v.length > MAX_STRING) return [`${path}: longer than ${MAX_STRING} characters`];
+    const len = [...v].length; // code points, as JSON Schema counts them
+    if (c.minLength !== undefined && len < c.minLength) errs.push(`${path}: at least ${c.minLength} characters`);
+    if (c.maxLength !== undefined && len > c.maxLength) errs.push(`${path}: at most ${c.maxLength} characters`);
+    if (errs.length) return errs; // don't run the pattern on a string already rejected
+    if (c.pattern && !c.pattern.test(v)) errs.push(`${path}: must match ${c.pattern.source}`);
+  }
+  if (typeof v === 'number') {
+    if (c.minimum !== undefined && v < c.minimum) errs.push(`${path}: at least ${c.minimum}`);
+    if (c.maximum !== undefined && v > c.maximum) errs.push(`${path}: at most ${c.maximum}`);
+    if (c.exclusiveMinimum !== undefined && v <= c.exclusiveMinimum) errs.push(`${path}: more than ${c.exclusiveMinimum}`);
+    if (c.exclusiveMaximum !== undefined && v >= c.exclusiveMaximum) errs.push(`${path}: less than ${c.exclusiveMaximum}`);
+  }
   if (TYPES.object(v)) {
-    for (const k of s.required ?? []) if (!Object.hasOwn(v, k) || v[k] === undefined) errs.push(`${path}.${k}: required`);
+    for (const k of c.required) if (!Object.hasOwn(v, k) || v[k] === undefined) errs.push(`${path}.${k}: required`);
     for (const [k, val] of Object.entries(v)) {
-      if (Object.hasOwn(s.properties ?? {}, k)) errs.push(...schemaErrors(s.properties[k], val, `${path}.${k}`));
-      else if (s.additionalProperties === false) errs.push(`${path}.${k}: not allowed`);
+      if (UNSAFE_KEYS.includes(k) && !Object.hasOwn(c.properties, k)) errs.push(`${path}.${k}: not allowed`);
+      else if (Object.hasOwn(c.properties, k)) errs.push(...schemaErrors(c.properties[k], val, `${path}.${k}`));
+      else if (!c.additional) errs.push(`${path}.${k}: not allowed`);
     }
   }
-  if (Array.isArray(v) && s.items) v.forEach((x, i) => errs.push(...schemaErrors(s.items, x, `${path}[${i}]`)));
+  if (Array.isArray(v)) {
+    if (c.minItems !== undefined && v.length < c.minItems) errs.push(`${path}: at least ${c.minItems} items`);
+    if (c.maxItems !== undefined && v.length > c.maxItems) errs.push(`${path}: at most ${c.maxItems} items`);
+    if (c.items) v.forEach((x, i) => errs.push(...schemaErrors(c.items, x, `${path}[${i}]`)));
+  }
   return errs;
 }
 
@@ -62,8 +135,15 @@ export function checkArgs(tool, args) {
     const r = tool.schema.safeParse(args);
     return r.success ? { ok: true, value: r.data } : { ok: false, error: r.error.issues.map((i) => `${['args', ...i.path].join('.')}: ${i.message}`).join('; ') };
   }
-  const errs = schemaErrors(tool.parameters, args, 'args');
-  return errs.length ? { ok: false, error: errs.join('; ') } : { ok: true, value: args };
+  // Validate and hand the tool a JSON copy: what the model can actually send, nothing a caller object smuggles in.
+  let value;
+  try {
+    value = JSON.parse(JSON.stringify(args));
+  } catch {
+    return { ok: false, error: 'args: not JSON' };
+  }
+  const errs = schemaErrors(tool.compiled, value, 'args');
+  return errs.length ? { ok: false, error: errs.join('; ') } : { ok: true, value };
 }
 
 // ---------- cost ----------
