@@ -325,7 +325,7 @@ test('run start retries a failed queue push once and logs the error details', as
   const kvs = memoryKvs();
   let fails = 1;
   const queue = { jobs: [], async push(job) { if (fails-- > 0) throw Object.assign(new Error('400 Bad Request'), { name: 'InternalServerError', errorCode: 'BAD_REQUEST', details: 'payload invalid' }); this.jobs.push(job); } };
-  const agent = createAgent({ name: 'push', chat: scriptedChat([say('ok')]), kvs, queue, api: {}, tools: [], system: 's', log: (l) => logs.push(l) });
+  const agent = createAgent({ name: 'push', chat: scriptedChat([say('ok')]), kvs, queue, api: {}, tools: [], system: 's', log: (l) => logs.push(l), pushRetryDelayMs: 0 });
   const { runId } = await agent.start({ goal: 'g' });
   await drain(agent, queue);
   assert.equal((await agent.get(runId)).status, 'done');
