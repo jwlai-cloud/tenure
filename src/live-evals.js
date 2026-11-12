@@ -23,7 +23,7 @@ export const liveEvals = async (req) => {
   const failures = [...result.failures, ...(s.verify?.(result) ?? [])];
   const pass = failures.length === 0;
   const { run } = result;
-  console.log(JSON.stringify({ eval: result.name, pass, failures, status: run.status, modelCalls: run.modelCalls, costUsd: run.costUsd, calls: result.calls, answer: String(run.answer?.summary ?? '').slice(0, 600) }));
+  console.log(JSON.stringify({ eval: result.name, pass, failures, status: run.status, modelCalls: run.modelCalls, costUsd: run.costUsd, calls: result.calls, answer: String(run.answer?.summary ?? '').slice(0, 2000), claims: (run.answer?.claims ?? []).map((c) => String(c.text).slice(0, 300)) }));
   try {
     await kvs.set(`evals:last:${n}`, { name: result.name, pass, failures, answer: run.answer, recording: result.recording });
   } catch (e) {
