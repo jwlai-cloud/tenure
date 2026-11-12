@@ -1,0 +1,60 @@
+# Tenure progress
+
+## 2026-11-12 — MVP session
+
+### Done
+- Registered the app (`forge register tenure`, Developer Space "Codegeist 2026"). App ID `47403e71-6558-40da-96bb-0002c29131d5`.
+- Deployed to development and installed on Jira at `one-atlas-vzzq.atlassian.net`.
+- Built:
+  - ledger per agent and work type
+  - signals: reopen within 14 days, completed
+  - Tenure Test Agent (`rovo:agent`)
+  - issue panel record card, plus a comment on assignment
+  - `jira:workflowValidator` gate
+  - `rovo:mcp` with `get_mission_brief`, `check_autonomy`, `report_run`
+  - `skill/skill.md`
+  - global page with "Load demo data"
+- New ADRs:
+  - 0005: spike result. Kill criterion met.
+  - 0006: ledger in plain KVS keys, replacing the Custom Entities choice in 0003.
+- 10 unit tests pass (`node --test apps/tenure/src/lib/*.test.js`, also picked up by the root `npm test`).
+
+### Checked by hand on the dev site
+- **Spike:** Tenure Test Agent is an assignable Jira user, `accountType: app`, `appType: agent`. The assignee field lacks `appType`, so the app looks it up (ADR 0005).
+- **Load demo data:** created project TNR, the TNR-1 (migration), TNR-2 (docs) and TNR-3 (tests) work items, and history. The test agent is Probation on migration and Trusted on docs; Cursor (demo) and Copilot (demo) are seeded peers.
+- **Assign TNR-1 (migration) to the test agent:**
+  - The app commented with the record and the "denied" answer.
+  - The test agent run posted a Sonnet 5 plan that respects the constraints, and moved the work item to In Progress.
+  - It did not close the work item.
+- **Record card on TNR-1:** shows "Tenure Test Agent · Probation", "2 reverted of 5 migration outcomes", the gate warning, recent outcomes and peers.
+- **Validator:** added "Tenure autonomy gate" to TNR's Done transition by hand in the new workflow editor. Moving TNR-1 to Done as me returned 400: "Tenure: Tenure Test Agent is on Probation for migration work (2 reverted of 5 migration outcomes. Probation.) Reassign this work item to a person to close it."
+- **Assign TNR-2 (docs) to the test agent:** `check_autonomy` allowed it, and the agent moved it to Done (before the validator was added; docs is not risky, so the gate allows it anyway). A "completed" signal was recorded.
+- **Reopen:** moved TNR-2 from Done to Backlog. The app commented "Tenure recorded a reopen", and the docs record dropped from Trusted to Supervised ("1 reopened of 8 docs outcomes").
+- **`check_autonomy` through Rovo:** Jira itself ran the Tenure Test Agent when TNR-1 was assigned. The agent called `check_autonomy` with `migrate`, got `denied`, quoted our reason and wrote the SQL as a draft for a person.
+
+### Built but not checked on the site
+- `get_mission_brief` and `report_run` through Rovo. Rovo did not call `report_run` on assignment: agents started from automation skip write actions. Try both in Rovo Chat.
+- The external MCP endpoint, which needs an admin toggle (Admin → Apps → Sites → Connected apps → Tenure). Not turned on.
+- The validator on a team-managed project (`projectTypes` includes it).
+- The model fallback path (cap and timeout) on Forge. The shared wrapper unit-tests it.
+
+### Not built
+- Bitbucket merge check (ADR 0002 layer 3) and PR signals (merged, changes requested, reverted, build failed). Scoring already accepts these signal types.
+- Adding the validator to the workflow in "Load demo data". It is a manual step today. The workflows REST API might do it; not tried.
+- Tenure Reviewer agent and promotion proposals (PRD "Should").
+- README with judge steps.
+
+### Next
+1. Try `get_mission_brief` and `report_run` in Rovo Chat with the Tenure Test Agent.
+2. Turn on the external MCP endpoint and call the three tools from Claude Code (demo step 3).
+3. Automate adding the validator to TNR's workflow, or write it as judge step 2.
+4. Decide whether to keep the app's own plan comment now that Jira runs the agent (two outputs per assignment).
+5. Bitbucket merge check on a Premium trial workspace.
+
+### Open questions
+- Should the app's trigger run stop writing a plan and only move the work item, now that Rovo runs the agent itself?
+- Completed is counted at Done; a reopen within 14 days then adds a negative signal. Should completed wait 14 days instead? Simpler now, but a level can rise before the work has proven itself.
+- Where do signal thresholds live: per project or per site? Today they are one constant in `src/lib/score.js`.
+
+### Changes needed outside `apps/tenure`
+- Root `package.json` workspaces lists only `apps/decision-drift-guard`. Tenure resolves `@forge/*` and `@codegeist/llm` from the root `node_modules` and deploys fine. Add `apps/tenure` to the workspaces when someone next edits the root files.
