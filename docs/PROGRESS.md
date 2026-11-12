@@ -1,5 +1,22 @@
 # Tenure progress
 
+## 2026-11-12 — issue #20: check_autonomy scores the calling agent
+
+### Done
+- New optional `agentName` input on `check_autonomy`.
+- Agent order: `agentAccountId`, then `agentName`, then the assignee only if it is an AI agent. A person assignee is never scored.
+- With none of these, the answer is `require_review` with "Pass agentName".
+- Names resolve to our test agent, to another Jira agent account with that display name, or to a name-only ledger ID (`name:claude code`) for agents outside Jira.
+- The test agent prompt and `skill.md` now pass `agentName`. The log line shows the agent.
+- 5 new unit tests (15 in total).
+
+### Checked on the dev site
+- Created TNR-4 (migration, assigned to me).
+- In Rovo Chat with Tenure Test Agent, asked "May you run the migration for TNR-4?". Log: `tool check_autonomy TNR-4 action=migrate agent=Tenure Test Agent -> denied`. Before this fix, it scored my empty record and allowed it.
+
+### Not checked
+- `agentName` from an MCP client outside Rovo (#5 needs the admin toggle).
+
 ## 2026-11-12 — issue #1: Rovo Chat check of get_mission_brief and report_run
 
 ### Checked on the dev site
@@ -14,7 +31,7 @@
 
 ### Found
 - In its first reply the agent said it was "at the Probation level" on TNR-3. No log line existed yet, so it may not have called `check_autonomy` and may have made this up. The later real call returned `allowed`.
-- TNR-3 is assigned to a person. `check_autonomy` without `agentAccountId` scores the assignee, so in Rovo Chat the answer came from the person's (empty) record, not the test agent's. Fix: default to the calling agent when the work item is not assigned to an agent. Follow-up issue.
+- TNR-3 is assigned to a person. `check_autonomy` without `agentAccountId` scored the assignee, so in Rovo Chat the answer came from the person's (empty) record. Fixed in #20.
 
 ## 2026-11-12 — MVP session
 
