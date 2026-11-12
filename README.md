@@ -53,6 +53,22 @@ forge logs -e development --since 15m
 - A scope change is a major version: add `--approve MAJOR_VERSION_RULE` to `forge deploy`, then upgrade the install.
 - Each successful tool call (Rovo or MCP) writes one line to `forge logs`: `tool <name> <key> action=… agent=… -> <result>`. A failed call logs `action <module> failed`.
 
+## Evals
+
+The Outcome Reviewer has 10 golden scenarios in `evals/scenarios.js`. Tools are replaced by fixtures, so evals never touch a site.
+
+- **Replay** runs in `npm test`, free.
+- **Live** runs each scenario against the real model through the `live-evals` web trigger:
+
+  ```bash
+  forge variables set -e development --encrypt EVAL_TOKEN <random>   # once
+  forge webtrigger create -e development -s <site> -p Jira -f live-evals
+  EVAL_TOKEN=<random> ../../scripts/live-evals.sh <web-trigger-url> 1   # from the hub's scripts
+  ```
+
+- Cost, measured: about **$0.07 per scenario**, $0.67 for all 10 (12 Nov 2026). Ask before a live run.
+- Pass rate: see `docs/PROGRESS.md` for the latest live run.
+
 ## Where things are
 
 | Path | What |
