@@ -8,7 +8,7 @@
 - Created TNRT-1 (migration), assigned to Tenure Test Agent. Tenure moved it to In Progress. Moving it to Done returned 400: "Tenure: Tenure Test Agent is on Probation for migration work (2 reverted of 5 migration outcomes. Probation.) Reassign this work item to a person to close it."
 
 ### Not covered
-- Load demo data creates a company-managed project. Its automatic gate step (#2) has not been tried on team-managed workflows. On a team-managed project the gate is added by hand, as above.
+- Load demo data creates a company-managed project (unless a TNR project already exists). Its automatic gate step (#2) has not been tried on team-managed workflows. On a team-managed project the gate is added by hand, as above.
 
 ## 2026-11-12 — issue #7: when a completion counts, where thresholds live (ADR 0010)
 
