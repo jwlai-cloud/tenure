@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createLlm, parseJson, MODELS } from './index.js';
+import { createLlm, parseJson, MODELS, claimDailySlot } from './index.js';
 
 const memStore = () => {
   const m = new Map();
@@ -70,4 +70,54 @@ test('daily cap stops model calls and falls back', async () => {
   assert.equal(r.source, 'fallback');
   assert.equal(r.reason, 'daily cap reached');
   assert.equal(calls, 2);
+});
+
+test('claimDailySlot: concurrent calls never pass the cap', async () => {
+  const m = new Map();
+  const store = {
+    get: async (k) => m.get(k),
+    set: async (k, v, o) => {
+      await new Promise((r) => setTimeout(r, Math.random() * 3)); // interleave callers
+      if (o?.keyPolicy === 'FAIL_IF_EXISTS' && m.has(k)) throw Object.assign(new Error('exists'), { code: 'KEY_ALREADY_EXISTS' });
+      m.set(k, v);
+    },
+  };
+  const results = await Promise.all(Array.from({ length: 40 }, () => claimDailySlot(store, { cap: 10 })));
+  assert.equal(results.filter(Boolean).length, 10);
+});
+
+test('claimDailySlot: other storage errors are not swallowed', async () => {
+  const store = { get: async () => undefined, set: async () => { throw new Error('network'); } };
+  await assert.rejects(claimDailySlot(store, { cap: 5 }), /network/);
+});
+
+test('claimDailySlot repairs a hint a slow caller set too low', async () => {
+  const m = new Map();
+  let writes = 0;
+  const store = {
+    get: async (k) => m.get(k),
+    set: async (k, v, o) => { writes++; if (o?.keyPolicy === 'FAIL_IF_EXISTS' && m.has(k)) throw Object.assign(new Error('x'), { responseDetails: { status: 409 } }); m.set(k, v); },
+  };
+  for (let i = 0; i < 20; i++) await claimDailySlot(store, { cap: 20 });
+  const day = new Date().toISOString().slice(0, 10);
+  m.set(`llm:cap:${day}`, 3); // a slow caller wrote an old hint
+  assert.equal(await claimDailySlot(store, { cap: 20 }), false);
+  writes = 0;
+  assert.equal(await claimDailySlot(store, { cap: 20 }), false);
+  assert.equal(writes, 1); // straight to the repair write, no probing
+});
+
+test('isTaken: 4xx means taken; 5xx and network errors are rethrown', async () => {
+  const { isTaken } = await import('./index.js');
+  assert.equal(isTaken({ responseDetails: { status: 409 } }), true);
+  assert.equal(isTaken({ responseDetails: { status: 400 }, code: 'SOMETHING_ELSE' }), true);
+  assert.equal(isTaken({ responseDetails: { status: 503 } }), false);
+  assert.equal(isTaken(new Error('socket hang up')), false);
+});
+
+test('createLlm falls back instead of throwing when the cap store is down', async () => {
+  const store = { get: async (k) => { if (k.startsWith('llm:cap')) throw new Error('kvs down'); }, set: async () => {} };
+  const r = await createLlm({ chat: reply('{"n":1}'), store })(base);
+  assert.equal(r.source, 'fallback');
+  assert.match(r.reason, /storage error: kvs down/);
 });

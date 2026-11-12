@@ -1,5 +1,21 @@
 # Tenure progress
 
+## 2026-11-12 — issue #21: evidence source (ADR 0009), reviewer config and golden scenarios
+
+### Done
+- ADR 0009: Jira-only evidence now (reopen and take-over events), Bitbucket later through the Provenance workspace, no GitHub.
+- Vendored the shared agent runtime (`vendor/agent`) and the updated wrapper (`vendor/llm`) with the hub's sync script.
+- `src/agent/reviewer.js`: the Outcome Reviewer's system prompt, policy (no write without a person) and config (Sonnet 5, 8 steps, 120k tokens, daily cap 50).
+- `evals/scenarios.js`: 10 golden scenarios, replayed in `npm test` (32 tests in total). They cover: reopen for the same goal, scope change, third failure with a Probation proposal, mistaken reopen, take-over of stalled work, take-over caused by the gate, a rejected proposal, instructions hidden in a work item, a read outside the project, and no visible cause.
+- New signal type `taken_over`.
+
+### Not done
+- **The scenario recordings are written by hand.** They state the behaviour we expect. No live model has run them yet, so there is no pass rate. Live evals need the coordinator's go-ahead (cost).
+- The reviewer is not wired to the trigger or the UI yet (#10): no run starts on the site.
+
+### Not checked on the site
+- Nothing new runs on the site in this change. The deploy only proves the bundle still builds with `vendor/agent`.
+
 ## 2026-11-12 — issue #22, part 1: agent tools as plain functions (ADR 0008)
 
 ### Done

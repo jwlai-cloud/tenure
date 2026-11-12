@@ -6,6 +6,7 @@ export const WEIGHTS = {
   merged_clean: 1, // PR merged with no changes requested
   changes_requested: -1,
   reopened: -1, // reopened within 14 days of Done
+  taken_over: -1, // a person took the work over because the agent's work was not good enough
   build_failed: -1,
   reverted: -2,
 };
@@ -63,6 +64,7 @@ export function summary(rec, workType) {
     c.reverted && `${c.reverted} reverted`,
     c.reopened && `${c.reopened} reopened`,
     c.changes_requested && `${c.changes_requested} sent back`,
+    c.taken_over && `${c.taken_over} taken over`,
     c.build_failed && `${c.build_failed} broke the build`,
   ].filter(Boolean);
   const head = bad.length ? `${bad.join(', ')} of ${jobs} ${workType} outcomes` : `${jobs} clean ${workType} outcomes in a row`;

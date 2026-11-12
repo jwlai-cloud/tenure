@@ -134,7 +134,7 @@ export function makeTools({ jira, route, store }) {
       // The runtime keeps idempotencyKey stable across retries, so a retried step adds nothing.
       await store.addSignal({ agentId, agentName, workType, type, issueKey: workItem, note: trim(evidence, 300), evidence: trim(evidence, 600), id: ctx.idempotencyKey, source: 'agent' });
       const r = await store.record(agentId, workType);
-      return { recorded: true, readBack: summary(r, workType), level: r.level, samples: r.samples };
+      return { cite: ctx.cite(workItem), recorded: true, readBack: summary(r, workType), level: r.level, samples: r.samples };
     },
   };
 

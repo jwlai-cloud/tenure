@@ -1,0 +1,543 @@
+// Shared agent runtime (shared ADR 0008). Contract: README.md.
+// No Forge imports: the app passes chat, kvs, queue and api, so this runs under plain `node --test`.
+import { claimDailySlot, isTaken, parseJson } from '@codegeist/llm';
+
+const NAME = /^[a-z][a-z0-9_]{0,63}$/;
+const EFFECTS = ['read', 'write', 'irreversible'];
+const MAX_RESULT = 8000; // chars per tool result sent back to the model
+const MAX_CALLS_PER_TURN = 8; // extra calls go back to the model as errors
+const MAX_HISTORY_BYTES = 200_000; // KVS values max out at 240 KiB
+const LEASE_MS = 330_000; // longer than the 300 s consumer timeout
+const RETRIES = 3;
+const TRACE_TTL = { value: 90, unit: 'DAYS' }; // model calls retried on 429 / 5xx
+
+// ---------- tools ----------
+
+export function defineTools(tools) {
+  const byName = new Map();
+  for (const t of tools) {
+    if (!NAME.test(t?.name ?? '')) throw new Error(`bad tool name: ${t?.name}`);
+    if (!EFFECTS.includes(t.effect)) throw new Error(`${t.name}: effect must be one of ${EFFECTS.join(', ')}`);
+    if (typeof t.run !== 'function') throw new Error(`${t.name}: run must be a function`);
+    if (byName.has(t.name)) throw new Error(`duplicate tool: ${t.name}`);
+    const zod = typeof t.schema?.safeParse === 'function';
+    if (zod && typeof t.schema.toJSONSchema !== 'function') throw new Error(`${t.name}: zod schemas need zod 4 (schema.toJSONSchema)`);
+    const { $schema, ...parameters } = zod ? t.schema.toJSONSchema() : (t.schema ?? {});
+    if (parameters.type !== 'object') throw new Error(`${t.name}: schema must be an object schema`);
+    byName.set(t.name, { ...t, zod, parameters });
+  }
+  return byName;
+}
+
+const TYPES = {
+  object: (v) => typeof v === 'object' && v !== null && !Array.isArray(v),
+  array: Array.isArray,
+  string: (v) => typeof v === 'string',
+  number: (v) => typeof v === 'number' && Number.isFinite(v),
+  integer: Number.isInteger,
+  boolean: (v) => typeof v === 'boolean',
+  null: (v) => v === null,
+};
+
+// ponytail: JSON Schema subset (type, enum, required, properties, additionalProperties: false, items).
+// Other keywords are passed to the model but not enforced. Use a zod schema when you need more.
+function schemaErrors(s, v, path) {
+  const types = [s.type ?? []].flat();
+  if (types.length && !types.some((t) => TYPES[t]?.(v))) return [`${path}: expected ${types.join(' or ')}`];
+  if (s.enum && !s.enum.includes(v)) return [`${path}: must be one of ${s.enum.join(', ')}`];
+  const errs = [];
+  if (TYPES.object(v)) {
+    for (const k of s.required ?? []) if (!Object.hasOwn(v, k) || v[k] === undefined) errs.push(`${path}.${k}: required`);
+    for (const [k, val] of Object.entries(v)) {
+      if (Object.hasOwn(s.properties ?? {}, k)) errs.push(...schemaErrors(s.properties[k], val, `${path}.${k}`));
+      else if (s.additionalProperties === false) errs.push(`${path}.${k}: not allowed`);
+    }
+  }
+  if (Array.isArray(v) && s.items) v.forEach((x, i) => errs.push(...schemaErrors(s.items, x, `${path}[${i}]`)));
+  return errs;
+}
+
+export function checkArgs(tool, args) {
+  if (tool.zod) {
+    const r = tool.schema.safeParse(args);
+    return r.success ? { ok: true, value: r.data } : { ok: false, error: r.error.issues.map((i) => `${['args', ...i.path].join('.')}: ${i.message}`).join('; ') };
+  }
+  const errs = schemaErrors(tool.parameters, args, 'args');
+  return errs.length ? { ok: false, error: errs.join('; ') } : { ok: true, value: args };
+}
+
+// ---------- cost ----------
+
+// Per 1M tokens. Sonnet 4.5 and Opus 4.6 published rates, until Sonnet 5 and Opus 5 rates exist (ADR 0008).
+export const RATES = { 'claude-sonnet-5': { in: 3, out: 15 }, 'claude-opus-5': { in: 5, out: 25 } };
+export const costUsd = (model, { in: i = 0, out = 0 }) => {
+  const r = RATES[model] ?? RATES['claude-opus-5'];
+  return Math.round((i * r.in + out * r.out) / 100) / 1e4; // 1/100 cent precision
+};
+
+// ---------- grounding ----------
+
+export const ANSWER_RULES = `Tool results carry citation tokens like "c2:PROJ-12". When you have finished, reply with only this JSON:
+{"summary": "one or two sentences", "claims": [{"text": "one fact or finding", "cites": ["c2:PROJ-12"]}]}
+Every claim must cite at least one token from a tool result in this conversation. Claims without a valid token are dropped.`;
+
+const NOT_GROUNDED = 'No finding could be backed by the evidence the agent read.';
+export const ungrounded = (summary) => ({ summary, claims: [], dropped: [], grounded: false });
+
+/**
+ * Keeps only claims whose every citation token came from a tool result the model received in this run.
+ * The model's free summary is shown only when every claim it made survived; otherwise the shown summary
+ * is built from the kept claims, so dropped facts can't come back through it.
+ * Limit: a valid token proves the agent read that item, not that the item supports the claim.
+ * Never throws: a reply that isn't JSON is ungrounded.
+ */
+export function ground(text, validCites) {
+  let obj;
+  try {
+    obj = parseJson(text);
+  } catch {
+    return ungrounded(String(text ?? '').trim());
+  }
+  const valid = new Set(validCites);
+  const claims = [];
+  const dropped = [];
+  for (const c of Array.isArray(obj.claims) ? obj.claims : []) {
+    const text = typeof c?.text === 'string' ? c.text.trim() : '';
+    const raw = typeof c?.cites === 'string' ? [c.cites] : Array.isArray(c?.cites) ? c.cites : [];
+    const cites = raw.filter((t) => typeof t === 'string');
+    const bad = cites.filter((t) => !valid.has(t));
+    if (!text) dropped.push({ text: JSON.stringify(c?.text ?? null), reason: 'claim has no text' });
+    else if (!cites.length || cites.length !== raw.length) dropped.push({ text, reason: 'no citation' });
+    else if (bad.length) dropped.push({ text, reason: `unknown citation ${bad.join(', ')}` });
+    else claims.push({ text, cites });
+  }
+  const own = typeof obj.summary === 'string' ? obj.summary.trim() : '';
+  const summary = claims.length && !dropped.length && own ? own : claims.map((c) => c.text).join(' ') || NOT_GROUNDED;
+  return { summary, claims, dropped, grounded: true };
+}
+
+// ---------- runtime ----------
+
+const textOf = (c) => (typeof c === 'string' ? c : (c ?? []).map((p) => p?.text ?? '').join(''));
+const excerpt = (v, n = 500) => {
+  if (v === undefined || v === null) return undefined;
+  const s = typeof v === 'string' ? v : JSON.stringify(v);
+  return s.length > n ? `${s.slice(0, n)}…` : s;
+};
+const clip = (s) => (s.length > MAX_RESULT ? `${s.slice(0, MAX_RESULT)}…[cut at ${MAX_RESULT} chars]` : s);
+// Inverted time so a key-ordered KVS query lists newest runs first.
+const newRunId = (now) => `${(9e12 - now).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+export function createAgent({
+  name,
+  chat,
+  kvs,
+  queue,
+  api,
+  tools: toolList,
+  system,
+  policy = () => false, // ({ tool, args, run }) => true lets a `write` call run without approval
+  canApprove, // ({ run, call, action, accountId }) => boolean; default: the person who started the run
+  model = 'claude-sonnet-5',
+  budget = {},
+  dailyCap = 200, // model calls per install per day, shared with @codegeist/llm
+  maxTokensPerCall = 4000,
+  now = () => Date.now(),
+  log = (line) => console.log(JSON.stringify(line)),
+}) {
+  if (!NAME.test(name?.replace(/-/g, '_') ?? '')) throw new Error('createAgent: name must be kebab or snake case');
+  const tools = defineTools(toolList);
+  const mayDecide = canApprove ?? (({ run, accountId }) => accountId === run.startedBy);
+  const hasWrites = [...tools.values()].some((t) => t.effect !== 'read');
+  const specs = [...tools.values()].map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }));
+  const maxSteps = budget.maxSteps ?? 12;
+  const maxTokens = budget.maxTokens ?? 300_000;
+  const K = {
+    run: (id) => `agent:${name}:r:${id}`,
+    msgs: (id) => `agent:${name}:m:${id}`,
+    decision: (id, callId) => `agent:${name}:d:${id}:${callId}`,
+    cancel: (id) => `agent:${name}:x:${id}`,
+    trace: (id, n = '') => `agent:${name}:t:${id}:${n === '' ? '' : String(n).padStart(6, '0')}`,
+  };
+  // Audit events are buffered on the run and written by save(), so a retried step rewrites them in place.
+  const event = (run, kind, data) => (run.events ??= []).push({ kind, at: new Date(now()).toISOString(), ...data });
+  // Messages and the run are two KVS values. Messages are written first and the run record says how many
+  // count (msgCount), so a save that fails halfway leaves the old state intact.
+  // ponytail: whole history in one value; the run stops at MAX_HISTORY_BYTES. Split per step if runs need more.
+  const load = async (id) => {
+    const run = await kvs.get(K.run(id));
+    return [run, ((await kvs.get(K.msgs(id))) ?? []).slice(0, run?.msgCount ?? 0)];
+  };
+  const save = async (run, msgs) => {
+    run.updatedAt = new Date(now()).toISOString();
+    const events = run.events ?? [];
+    delete run.events;
+    run.traceSeq ??= 0;
+    // Events are written before the run record. If the save fails, trace() ignores numbers at or past the
+    // stored traceSeq, and the retry overwrites them.
+    for (const e of events) await kvs.set(K.trace(run.id, run.traceSeq++), e, { ttl: TRACE_TTL });
+    if (msgs) {
+      await kvs.set(K.msgs(run.id), msgs);
+      run.msgCount = msgs.length;
+    }
+    await kvs.set(K.run(run.id), run);
+  };
+  const enqueue = (run, delayInSeconds) => queue.push({ body: { agent: name, runId: run.id, step: run.step }, ...(delayInSeconds && { delayInSeconds }) });
+  // One invocation per step. A second copy of the same job (Forge can deliver twice) finds the lease and stops.
+  // ponytail: an expired lease is taken over with a plain set, so two takeovers in the same instant could both run.
+  async function lease(run) {
+    const key = `agent:${name}:lock:${run.id}:${run.step}`;
+    const until = now() + LEASE_MS;
+    try {
+      await kvs.set(key, until, { keyPolicy: 'FAIL_IF_EXISTS', ttl: { value: 1, unit: 'DAYS' } });
+    } catch (e) {
+      if (!isTaken(e) || (await kvs.get(key)) > now()) return null;
+      await kvs.set(key, until, { ttl: { value: 1, unit: 'DAYS' } });
+    }
+    return { release: () => kvs.delete(key) };
+  }
+
+  function ctxFor(run, call) {
+    return {
+      runId: run.id,
+      callId: call.callId,
+      input: run.input,
+      idempotencyKey: `${run.id}:${call.callId}`,
+      asApp: () => api.asApp(),
+      // Steps run in a queue consumer, where Forge has no user session (401 AUTH_TYPE_UNAVAILABLE, checked 2026-11-12).
+      asUser: () => {
+        throw new Error('asUser() is not available in agent steps: use asApp()');
+      },
+      // Tokens become citable only once the model has received them (see toolStep).
+      cite: (id) => {
+        const token = `${call.callId}:${id}`;
+        (call.cites ??= []).push(token);
+        return token;
+      },
+      log: (msg, data) => log({ agent: name, runId: run.id, callId: call.callId, msg, ...data }),
+    };
+  }
+
+  function finish(run, status, fields) {
+    Object.assign(run, { status, calls: [] }, fields);
+    event(run, 'finished', { status, reason: run.reason, answer: run.answer });
+    log({ agent: name, runId: run.id, status, reason: run.reason, usage: run.usage, costUsd: run.costUsd });
+  }
+
+  // One model call. Plans the tool calls it asks for; running them is the next step,
+  // so every call is stored (with its callId) before it runs.
+  async function modelStep(run, msgs) {
+    const stop = (reason) => finish(run, 'stopped', { reason, answer: partial(msgs) });
+    if (run.modelCalls >= maxSteps) return stop(`step budget of ${maxSteps} model calls used`);
+    if (run.usage.in + run.usage.out >= maxTokens) return stop(`token budget of ${maxTokens} used`);
+    // Each model call takes a slot, retries of 429/5xx included: they reach the model too.
+    const slot = await claimDailySlot(kvs, { cap: dailyCap, now: () => new Date(now()) }).catch((e) => { throw Object.assign(e, { storage: true }); });
+    if (!slot) return stop(`daily cap of ${dailyCap} model calls reached`);
+    const t0 = now();
+    const res = await chat({
+      model: run.model,
+      messages: [{ role: 'system', content: [system, ANSWER_RULES].filter(Boolean).join('\n\n') }, ...msgs],
+      max_completion_tokens: maxTokensPerCall,
+      ...(specs.length && { tools: specs, tool_choice: 'auto' }),
+    });
+    const msg = res?.choices?.[0]?.message ?? {};
+    const usage = { in: res?.usage?.input_tokens ?? 0, out: res?.usage?.output_tokens ?? 0 };
+    run.modelCalls += 1;
+    run.usage = { in: run.usage.in + usage.in, out: run.usage.out + usage.out };
+    run.costUsd = costUsd(run.model, run.usage);
+    log({ agent: name, runId: run.id, step: run.step, model: run.model, ms: now() - t0, tokensIn: usage.in, tokensOut: usage.out, costUsd: costUsd(run.model, usage) });
+
+    const toolCalls = msg.tool_calls ?? [];
+    // Forge rejects an empty text block, so a turn with only tool calls gets no text part.
+    msgs.push({ role: 'assistant', content: textOf(msg.content) || [], ...(toolCalls.length && { tool_calls: toolCalls }) });
+    run.calls = toolCalls.map((tc, i) => (i < MAX_CALLS_PER_TURN ? planCall(run, tc) : { callId: `c${++run.callCount}`, id: tc.id, name: tc.function?.name, state: 'error', error: `at most ${MAX_CALLS_PER_TURN} tool calls per turn` }));
+    event(run, 'model', {
+      model: run.model, ms: now() - t0, tokensIn: usage.in, tokensOut: usage.out, costUsd: costUsd(run.model, usage),
+      text: excerpt(textOf(msg.content)), planned: run.calls.map(({ callId, name: tool, args, state }) => ({ callId, tool, args, state })),
+    });
+    if (toolCalls.length) return;
+    const cut = ['length', 'max_tokens'].includes(res.choices[0].finish_reason);
+    if (cut) finish(run, 'stopped', { answer: ungrounded('The answer was cut at the output token limit.'), reason: 'answer cut at the output token limit' });
+    else finish(run, 'done', { answer: ground(textOf(msg.content), run.cites) });
+  }
+
+  function planCall(run, tc) {
+    const callId = `c${++run.callCount}`;
+    const base = { callId, id: tc.id, name: tc.function?.name };
+    const tool = tools.get(base.name);
+    if (!tool) return { ...base, state: 'error', error: `unknown tool "${base.name}". Tools: ${[...tools.keys()].join(', ')}` };
+    let args = tc.function.arguments ?? {};
+    if (typeof args === 'string') {
+      try {
+        args = JSON.parse(args || '{}');
+      } catch {
+        return { ...base, state: 'error', error: 'arguments are not valid JSON' };
+      }
+    }
+    const chk = checkArgs(tool, args);
+    if (!chk.ok) return { ...base, args, state: 'error', error: `invalid arguments: ${chk.error}` };
+    const call = { ...base, effect: tool.effect, args: chk.value };
+    return { ...call, state: tool.effect === 'read' || (tool.effect === 'write' && allowed(call, run)) ? 'allowed' : 'ask' };
+  }
+
+  function allowed(call, run) {
+    try {
+      return policy({ tool: tools.get(call.name), args: call.args, run }) === true;
+    } catch {
+      return false; // a broken policy asks a person
+    }
+  }
+
+  // Runs every decided call. Tool results go back to the model; tool errors don't stop the run.
+  // Calls still waiting for a person park the run in awaiting_approval.
+  // Saves after each call, so a crash part-way through reruns only the calls not yet saved.
+  async function toolStep(run, msgs) {
+    for (const call of run.calls) {
+      if (call.done || call.state === 'ask') continue;
+      if (await kvs.get(K.cancel(run.id))) throw Object.assign(new Error('cancelled'), { cancelled: true });
+      let out;
+      let content;
+      if (call.state === 'error') out = { error: call.error };
+      else if (call.state === 'rejected') out = { denied: true, reason: call.reason ?? 'rejected by a person' };
+      else {
+        try {
+          out = { result: (await tools.get(call.name).run(call.args, ctxFor(run, call))) ?? null };
+        } catch (e) {
+          out = { error: String(e?.message ?? e) };
+        }
+        try {
+          content = JSON.stringify({ id: call.callId, ...out });
+        } catch (e) {
+          // The tool worked but its result can't be encoded (circular, BigInt). Still a success.
+          out = { result: `[result could not be encoded: ${e.message}]` };
+        }
+      }
+      content ??= JSON.stringify({ id: call.callId, ...out });
+      const sent = clip(content);
+      msgs.push({ role: 'tool', tool_call_id: call.id, name: call.name, content: sent });
+      // Only tokens of a successful call that survived the cut can be cited.
+      if (!out.error && !out.denied) for (const t of call.cites ?? []) if (sent.includes(t) && !run.cites.includes(t)) run.cites.push(t);
+      delete call.cites;
+      Object.assign(call, { done: true, ok: !out.error && !out.denied, ...(out.error && { error: out.error }) });
+      event(run, 'tool', { callId: call.callId, tool: call.name, effect: call.effect, args: call.args, ok: call.ok, denied: !!out.denied, error: excerpt(out.error), readBack: excerpt(out.result?.readBack) });
+      log({ agent: name, runId: run.id, callId: call.callId, tool: call.name, ok: call.ok });
+      await save(run, msgs).catch((e) => { throw Object.assign(e, { storage: true }); });
+    }
+    if (run.calls.some((c) => c.state === 'ask')) run.status = 'awaiting_approval';
+    else run.calls = [];
+  }
+
+  // A decision is its own KVS key, written once (FAIL_IF_EXISTS): the first click wins and nothing else in
+  // the run record is touched. The next step merges decisions under its lease.
+  async function decide(runId, callId, approved, { accountId, reason } = {}) {
+    const [run] = await load(runId);
+    if (!run) throw new Error(`no run ${runId}`);
+    const call = run.calls.find((c) => c.callId === callId) ?? null;
+    if (!accountId || !(await mayDecide({ run, call, action: approved ? 'approve' : 'reject', accountId }))) {
+      throw new Error('not allowed to approve or reject this call');
+    }
+    if (run.status !== 'awaiting_approval' || call?.state !== 'ask') return { ignored: true, status: run.status };
+    const d = { approved, by: accountId, at: new Date(now()).toISOString(), ...(reason && { reason: String(reason).slice(0, 500) }) };
+    try {
+      await kvs.set(K.decision(runId, callId), d, { keyPolicy: 'FAIL_IF_EXISTS', ttl: { value: 30, unit: 'DAYS' } });
+    } catch (e) {
+      if (!isTaken(e)) throw e;
+      await enqueue(run); // already decided; queue again in case the first push was lost
+      return { ignored: true, status: run.status };
+    }
+    log({ agent: name, runId, callId, tool: call.name, approved, by: accountId });
+    await enqueue(run);
+    return { recorded: true };
+  }
+
+  // Copies stored decisions onto the waiting calls. Returns true if any changed.
+  async function mergeDecisions(run) {
+    let changed = false;
+    for (const call of run.calls.filter((c) => c.state === 'ask')) {
+      const d = await kvs.get(K.decision(run.id, call.callId));
+      if (!d) continue;
+      Object.assign(call, { state: d.approved ? 'approved' : 'rejected', decidedBy: d.by, decidedAt: d.at, ...(d.reason && { reason: d.reason }) });
+      run.approvals.push({ callId: call.callId, tool: call.name, args: call.args, ...d });
+      event(run, 'decision', { callId: call.callId, tool: call.name, args: call.args, approved: d.approved, by: d.by, reason: d.reason, at: d.at });
+      changed = true;
+    }
+    return changed;
+  }
+
+  // Stopped, cancelled and failed runs: the last thing the model said, marked ungrounded.
+  const partial = (msgs) => ungrounded(`Partial: ${textOf([...msgs].reverse().find((m) => m.role === 'assistant' && textOf(m.content))?.content) || 'no answer yet'}`);
+
+  return {
+    tools,
+
+    async start({ goal, input = {}, startedBy = null, model: runModel }) {
+      if (!startedBy && hasWrites && !canApprove) throw new Error('a run without startedBy needs a canApprove option, or nobody can approve its writes');
+      const run = {
+        id: newRunId(now()),
+        goal,
+        input,
+        startedBy,
+        model: runModel ?? model,
+        status: 'queued',
+        step: 0,
+        modelCalls: 0,
+        callCount: 0,
+        calls: [],
+        cites: [],
+        approvals: [],
+        usage: { in: 0, out: 0 },
+        costUsd: 0,
+        createdAt: new Date(now()).toISOString(),
+      };
+      event(run, 'started', { goal, by: startedBy });
+      await save(run, [{ role: 'user', content: goal }]);
+      try {
+        await enqueue(run);
+      } catch (e) {
+        finish(run, 'failed', { reason: `could not queue the first step: ${e?.message ?? e}` });
+        await save(run);
+        throw e;
+      }
+      return { runId: run.id };
+    },
+
+    // Queue consumer. One call = one step. Duplicate or stale jobs are ignored.
+    async step(event) {
+      const { runId, step } = event?.body ?? event ?? {};
+      const [run, msgs] = await load(runId);
+      if (!run || run.step !== step || !['queued', 'running', 'awaiting_approval'].includes(run.status)) return { ignored: true };
+      const held = await lease(run);
+      if (!held) return { ignored: true, reason: 'step already running' };
+      const cancel = await kvs.get(K.cancel(run.id));
+      if (run.status === 'awaiting_approval' && !cancel) {
+        const changed = await mergeDecisions(run);
+        const waiting = run.calls.filter((c) => c.state === 'ask');
+        if (waiting.length) {
+          try {
+            if (changed) await save(run);
+          } finally {
+            await held.release();
+          }
+          // A decision written while this step held the lease had its job ignored: queue it again.
+          for (const c of waiting) if (await kvs.get(K.decision(run.id, c.callId))) return enqueue(run).then(() => ({ status: run.status }));
+          return { status: run.status };
+        }
+      }
+      run.status = 'running';
+      let delay;
+      try {
+        if (cancel) throw Object.assign(new Error('cancelled'), { cancelled: true });
+        if (run.calls.length) await toolStep(run, msgs);
+        else await modelStep(run, msgs);
+        if (run.status === 'running' && Buffer.byteLength(JSON.stringify(msgs)) > MAX_HISTORY_BYTES) {
+          finish(run, 'stopped', { reason: 'run history too large', answer: partial(msgs) });
+        }
+      } catch (e) {
+        if (e?.cancelled) {
+          const c = (await kvs.get(K.cancel(run.id))) ?? {};
+          finish(run, 'cancelled', { reason: `cancelled by ${c.by}`, answer: partial(msgs) });
+        } else if (e?.storage) {
+          await held.release().catch(() => {}); // let Forge's retry of this job run the step again
+          throw e;
+        } else if ([429, 500, 502, 503, 504, 529].includes(e?.status ?? e?.statusCode ?? e?.context?.status) && (run.retries ?? 0) < RETRIES) {
+          run.retries = (run.retries ?? 0) + 1; // transient model error: run this step again later
+          delay = 30 * run.retries;
+        } else finish(run, 'failed', { reason: String(e?.message ?? e), answer: partial(msgs) });
+      }
+      if (!delay) run.step += 1;
+      try {
+        await save(run, msgs);
+        if (run.status === 'running') await enqueue(run, delay);
+      } catch (e) {
+        // KVS or the queue is down. Free the lease and throw, so a Forge retry of this job can run the step again.
+        // ponytail: if the save worked and only the push failed, the run waits at the next step until resume().
+        await held.release().catch(() => {});
+        throw e;
+      }
+      if (delay) await held.release(); // the same step runs again later
+      return { status: run.status };
+    },
+
+    approve: (runId, callId, who) => decide(runId, callId, true, who),
+    reject: (runId, callId, who) => decide(runId, callId, false, who),
+
+    // Writes a cancel marker the step checks before every model and tool call, then queues a step to finish it.
+    async cancel(runId, { accountId } = {}) {
+      const [run] = await load(runId);
+      if (!run) throw new Error(`no run ${runId}`);
+      if (!accountId || !(await mayDecide({ run, call: null, action: 'cancel', accountId }))) throw new Error('not allowed to cancel this run');
+      if (!['queued', 'running', 'awaiting_approval'].includes(run.status)) return { ignored: true, status: run.status };
+      await kvs.set(K.cancel(runId), { by: accountId, at: new Date(now()).toISOString() }, { ttl: { value: 30, unit: 'DAYS' } });
+      await enqueue(run);
+      return { status: 'cancelling' };
+    },
+
+    // Re-queues a run whose queue job was lost (Forge gave up retrying, or a push failed). Safe to repeat.
+    async resume(runId) {
+      const [run] = await load(runId);
+      if (!run || !['queued', 'running', 'awaiting_approval'].includes(run.status)) return { ignored: true };
+      await enqueue(run);
+      return { status: run.status };
+    },
+
+    async get(runId) {
+      const [run] = await load(runId);
+      return run ?? null;
+    },
+
+    // Audit trail of a run, oldest first, kept 90 days. Resolvers must check access before returning it.
+    async trace(runId) {
+      const run = await kvs.get(K.run(runId));
+      const out = [];
+      let cursor;
+      do {
+        let q = kvs.query().where('key', { condition: 'BEGINS_WITH', values: [K.trace(runId)] }).limit(100);
+        if (cursor) q = q.cursor(cursor);
+        const res = await q.getMany();
+        out.push(...res.results.filter((r) => Number(r.key.slice(-6)) < (run?.traceSeq ?? 0)).map((r) => r.value));
+        cursor = res.nextCursor;
+      } while (cursor);
+      return out;
+    },
+
+    async list({ limit = 20 } = {}) {
+      const res = await kvs.query().where('key', { condition: 'BEGINS_WITH', values: [`agent:${name}:r:`] }).limit(limit).getMany();
+      return res.results.map((r) => r.value);
+    },
+  };
+}
+
+// ---------- timeline ----------
+
+const toneOf = { started: 'default', looked: 'default', proposed: 'moved', approved: 'success', rejected: 'removed', changed: 'success', failed: 'removed', done: 'success', stopped: 'moved', cancelled: 'removed', claim: 'success', dropped: 'moved' };
+
+/**
+ * Rows for the "Agent run" timeline: looked at, proposed, approved by, changed, read back.
+ * Pure, so apps can test it and render it with timeline.jsx or their own UI.
+ */
+export function timelineRows(run, trace) {
+  const rows = [];
+  const row = (kind, label, text, at) => rows.push({ kind, label, text, at, tone: toneOf[kind] ?? 'default' });
+  for (const e of trace) {
+    if (e.kind === 'started') row('started', 'Started', e.goal, e.at);
+    else if (e.kind === 'model') {
+      for (const p of e.planned) if (p.state === 'ask') row('proposed', `Proposed ${p.tool}`, JSON.stringify(p.args), e.at);
+    } else if (e.kind === 'decision') row(e.approved ? 'approved' : 'rejected', `${e.approved ? 'Approved' : 'Rejected'} by ${e.by}`, `${e.tool}${e.reason ? `: ${e.reason}` : ''}`, e.at);
+    else if (e.kind === 'tool') {
+      if (e.denied) continue;
+      if (!e.ok) row('failed', `Failed ${e.tool}`, e.error, e.at);
+      else if (e.effect === 'read') row('looked', `Looked at ${e.tool}`, JSON.stringify(e.args), e.at);
+      else {
+        row('changed', `Changed: ${e.tool}`, JSON.stringify(e.args), e.at);
+        if (e.readBack) row('changed', 'Read back', e.readBack, e.at);
+      }
+    } else if (e.kind === 'finished') {
+      row(e.status === 'done' ? 'done' : e.status === 'failed' ? 'failed' : e.status, e.status === 'done' ? 'Answered' : `${e.status[0].toUpperCase()}${e.status.slice(1)}`, e.reason ?? e.answer?.summary, e.at);
+      for (const c of e.answer?.claims ?? []) row('claim', 'Found', `${c.text} [${c.cites.join(', ')}]`, e.at);
+      for (const d of e.answer?.dropped ?? []) row('dropped', 'Dropped', `${d.text} (${d.reason})`, e.at);
+      if (e.answer?.grounded === false) row('dropped', 'Not grounded', 'No citations were checked for this answer.', e.at);
+    }
+  }
+  const pending = (run?.calls ?? []).filter((c) => c.state === 'ask').map((c) => ({ callId: c.callId, tool: c.name, effect: c.effect, args: c.args }));
+  return { rows, pending, status: run?.status, usage: run?.usage, costUsd: run?.costUsd };
+}
