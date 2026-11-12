@@ -47,9 +47,21 @@ export async function actions(payload, context) {
   const issueKey = String(payload?.issueKey ?? payload?.context?.jira?.issueKey ?? '').trim().toUpperCase();
   if (!/^[A-Z][A-Z0-9_]+-\d+$/.test(issueKey)) return { error: 'Give a Jira work item key, e.g. TNR-1.' };
   try {
-    if (moduleKey.includes('check-autonomy') || payload.action) return await t.checkAutonomy(asUser(), { issueKey, action: payload.action, agentAccountId: payload.agentAccountId });
-    if (moduleKey.includes('report-run') || payload.summary) return await t.reportRun(asUser(), payload && { ...payload, issueKey }, context?.principal?.accountId ?? payload?.context?.accountId);
-    return await t.getMissionBrief(asUser(), issueKey);
+    let tool;
+    let result;
+    if (moduleKey.includes('check-autonomy') || payload.action) {
+      tool = 'check_autonomy';
+      result = await t.checkAutonomy(asUser(), { issueKey, action: payload.action, agentAccountId: payload.agentAccountId });
+    } else if (moduleKey.includes('report-run') || payload.summary) {
+      tool = 'report_run';
+      result = await t.reportRun(asUser(), { ...payload, issueKey }, context?.principal?.accountId ?? payload?.context?.accountId);
+    } else {
+      tool = 'get_mission_brief';
+      result = await t.getMissionBrief(asUser(), issueKey);
+    }
+    // One line per tool call, so a Rovo or MCP session can be traced in `forge logs`.
+    console.log(`tool ${tool} ${issueKey} action=${payload.action ?? '-'} -> ${result.decision ?? result.level ?? (result.recorded ? 'recorded' : 'ok')}`);
+    return result;
   } catch (e) {
     console.error(`action ${moduleKey} failed: ${e.message}`);
     return { error: e.status === 404 ? `${issueKey} not found or you cannot see it.` : 'Tenure could not answer. Try again.' };

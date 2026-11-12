@@ -55,6 +55,19 @@ const App = () => {
         </Stack>
       )}
 
+      {run?.reported?.length > 0 && (
+        <Stack space="space.050">
+          <Heading as="h4">Runs reported by agents</Heading>
+          {run.reported.slice(-3).reverse().map((r, i) => (
+            <Text key={i}>
+              {new Date(r.at).toLocaleString()}: {r.summary}
+              {r.testsRun ? ` Tests: ${r.testsRun}` : ''}
+              {r.prLink ? ` PR: ${r.prLink}` : ''}
+            </Text>
+          ))}
+        </Stack>
+      )}
+
       {peers.length > 0 && (
         <Stack space="space.050">
           <Heading as="h4">Agents on {workType} work</Heading>

@@ -1,5 +1,21 @@
 # Tenure progress
 
+## 2026-11-12 — issue #1: Rovo Chat check of get_mission_brief and report_run
+
+### Checked on the dev site
+- `forge deploy` works from the new standalone repo with `vendor/llm`.
+- In Rovo Chat on TNR-3, with Tenure Test Agent selected:
+  - "Give me the mission brief for TNR-3" returned the goal, the constraint ("Do not change production code."), the owner and a past failure (TNR-131, Copilot sent back on tests work).
+  - "Check your autonomy to complete TNR-3, then report a run…": the log shows `check_autonomy TNR-3 action=complete -> allowed` and `report_run TNR-3 -> recorded`.
+  - Rovo asked "Please review" before `report_run` (a CREATE action). I confirmed it.
+  - The run comment was posted as the person who confirmed it, not as the app, because tools run as the calling user.
+- The record card on TNR-3 now shows "Runs reported by agents" with the summary and tests.
+- Each tool call now writes one line to `forge logs` (`tool <name> <key> action=… -> <result>`).
+
+### Found
+- In its first reply the agent said it was "at the Probation level" on TNR-3. No log line existed yet, so it may not have called `check_autonomy` and may have made this up. The later real call returned `allowed`.
+- TNR-3 is assigned to a person. `check_autonomy` without `agentAccountId` scores the assignee, so in Rovo Chat the answer came from the person's (empty) record, not the test agent's. Fix: default to the calling agent when the work item is not assigned to an agent. Follow-up issue.
+
 ## 2026-11-12 — MVP session
 
 ### Done
@@ -33,7 +49,6 @@
 - **`check_autonomy` through Rovo:** Jira itself ran the Tenure Test Agent when TNR-1 was assigned. The agent called `check_autonomy` with `migrate`, got `denied`, quoted our reason and wrote the SQL as a draft for a person.
 
 ### Built but not checked on the site
-- `get_mission_brief` and `report_run` through Rovo. Rovo did not call `report_run` on assignment: agents started from automation skip write actions. Try both in Rovo Chat.
 - The external MCP endpoint, which needs an admin toggle (Admin → Apps → Sites → Connected apps → Tenure). Not turned on.
 - The validator on a team-managed project (`projectTypes` includes it).
 - The model fallback path (cap and timeout) on Forge. The shared wrapper unit-tests it.
@@ -45,16 +60,12 @@
 - README with judge steps.
 
 ### Next
-1. Try `get_mission_brief` and `report_run` in Rovo Chat with the Tenure Test Agent.
-2. Turn on the external MCP endpoint and call the three tools from Claude Code (demo step 3).
-3. Automate adding the validator to TNR's workflow, or write it as judge step 2.
-4. Decide whether to keep the app's own plan comment now that Jira runs the agent (two outputs per assignment).
-5. Bitbucket merge check on a Premium trial workspace.
+1. Turn on the external MCP endpoint and call the three tools from Claude Code (demo step 3).
+2. Automate adding the validator to TNR's workflow, or write it as judge step 2.
+3. Decide whether to keep the app's own plan comment now that Jira runs the agent (two outputs per assignment).
+4. Bitbucket merge check on a Premium trial workspace.
 
 ### Open questions
 - Should the app's trigger run stop writing a plan and only move the work item, now that Rovo runs the agent itself?
 - Completed is counted at Done; a reopen within 14 days then adds a negative signal. Should completed wait 14 days instead? Simpler now, but a level can rise before the work has proven itself.
 - Where do signal thresholds live: per project or per site? Today they are one constant in `src/lib/score.js`.
-
-### Changes needed outside `apps/tenure`
-- Root `package.json` workspaces lists only `apps/decision-drift-guard`. Tenure resolves `@forge/*` and `@codegeist/llm` from the root `node_modules` and deploys fine. Add `apps/tenure` to the workspaces when someone next edits the root files.
