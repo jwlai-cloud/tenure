@@ -1,5 +1,20 @@
 # Tenure progress
 
+## 2026-11-12 — issue #10 (in progress): Outcome Reviewer runs on the site
+
+### Done
+- Reopen (within 14 days) and take-over events now start an Outcome Reviewer run on the shared runtime (`src/agent/index.js`). If a run cannot start, the reopen is recorded by rule as before.
+- Record card shows the latest reviews with the shared timeline and Approve / Reject. Only project admins may decide (`canApprove` with `mypermissions` as the clicking user).
+- Queue consumer `agent-steps` added.
+
+### Checked on the dev site
+- Reopened TNR-9 (docs, done by the test agent). Tenure commented "Tenure is reviewing this reopen". The run finished in about 30 s: 4 Sonnet 5 calls, 5 tool calls (get_work_item, history twice, record, past failures), about $0.07, status done.
+- It proposed no write. I did not read its answer yet (usage limit). Likely cause: I reopened it by API with no reason in the history, which the prompt treats as "cannot tell".
+
+### Next
+- Read the run's answer on the TNR-9 record card. Reopen an item with a visible reason (a comment or description note), check the proposal, approve it in the panel, and confirm the read-back and the audit trail.
+- Then the PR for #10, review, and ask the coordinator about live evals.
+
 ## 2026-11-12 — issue #21: evidence source (ADR 0009), reviewer config and golden scenarios
 
 ### Done
