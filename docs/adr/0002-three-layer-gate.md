@@ -1,7 +1,7 @@
 # 0002. Gate agents in three layers: MCP check, Jira validator, Bitbucket merge check
 
 Date: 2026-11-11
-Status: Accepted
+Status: Accepted. The merge-check layer is cut for the submission: superseded in part by ADR 0011.
 
 ## Context
 

@@ -1,7 +1,7 @@
 import Resolver from '@forge/resolver';
 
 import { asUser } from './atlassian.js';
-import { allRecords, getRun, getMeta } from './store.js';
+import { allRecords, getRun } from './store.js';
 import { summary } from './lib/score.js';
 import * as t from './tenure.js';
 import { demoProject, demoHistory, demoIssues, demoGate, demoKey } from './demo.js';
@@ -63,8 +63,6 @@ resolver.define('bitbucketSetup', async ({ payload }) => bitbucketSetup({ projec
 
 resolver.define('getHome', async () => ({
   records: (await allRecords()).map((r) => ({ ...card(r, r.workType), workType: r.workType })),
-  testAgent: await getMeta('testAgent'),
-  lastAssignee: await getMeta('lastAssignee'),
   projectKey: await demoKey(),
 }));
 
