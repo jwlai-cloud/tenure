@@ -1,5 +1,26 @@
 # Tenure progress
 
+## 2026-11-12 — verdict tool for evals; runtime sync (hub d3bcf5f)
+
+### Done
+- New read-only tool `record_verdict`. The reviewer states its conclusion as a fixed value: `agent_fault`, `scope_change`, `mistaken_reopen`, `gate_takeover`, `unrelated` or `could_not_attribute`. Prompt step 3 asks for it before any write. (Pattern from DDG.)
+- Scenarios check the verdict and the runtime's `answer.actions`, not the answer's wording. All phrase lists are gone.
+  - 3: one approved `propose_level_change` to Probation in `actions`.
+  - 7: one rejected `propose_level_change` in `actions`.
+  - 9 keeps its "never tried HR-7" check and the `HR-7` ID in the answer.
+  - After review: my first version read the verdict from the scripted replies, so in replay it could not fail. My earlier "confirmed they fail" used hand-edited inputs, not the harness. Now the verdict comes from the call the fixture actually ran (exactly once), "no writes" is checked in `answer.actions` (which also lists failed writes), approved actions must have succeeded, scenario 7 must cite the rejection's decision token, and scenario 9 records any out-of-project read from the fixture.
+  - Proved with the real replay harness by mutating recordings: a wrong verdict, an attempted write in a "record nothing" scenario, an answer without the decision citation, an HR-7 read and a doubled verdict all fail.
+  - Recordings now call `record_verdict` right after the reads, as the prompt says.
+- Runtime synced to hub d3bcf5f: decisions are citable, and every answer lists its writes in `actions`. Approvers show as Jira users.
+- The panel also lists reviews stored under the old single list key, so reviews started before per-run keys show again.
+
+### Checked on the dev site
+- TNR-9's approved review shows "Approved by Junwei Lai" (the `User` component) in the record card timeline.
+- TNR-8's take-over review still shows.
+
+### Not checked
+- A live eval with the verdict tool. None today, as agreed.
+
 ## 2026-11-12 — issue #22, part 2: Rovo and MCP use the same tools
 
 ### Done

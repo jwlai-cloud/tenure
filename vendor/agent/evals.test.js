@@ -92,7 +92,7 @@ test('a cut answer and a stopped run are marked ungrounded, with the same shape'
   const r1 = await a.agent.start({ goal: 'g' });
   await drain(a.agent, a.queue);
   const ans = (await a.agent.get(r1.runId)).answer;
-  assert.deepEqual(ans, { summary: 'The answer was cut at the output token limit.', claims: [], dropped: [], grounded: false });
+  assert.deepEqual(ans, { summary: 'The answer was cut at the output token limit.', claims: [], dropped: [], grounded: false, actions: [] });
   const b = agentWith([], [() => { throw new Error('down'); }]);
   const r2 = await b.agent.start({ goal: 'g' });
   await drain(b.agent, b.queue);

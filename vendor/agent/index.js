@@ -79,7 +79,7 @@ export const costUsd = (model, { in: i = 0, out = 0 }) => {
 
 export const ANSWER_RULES = `Tool results carry citation tokens like "c2:PROJ-12". When you have finished, reply with only this JSON:
 {"summary": "one or two sentences", "claims": [{"text": "one fact or finding", "cites": ["c2:PROJ-12"]}]}
-Every claim must cite at least one token from a tool result in this conversation. Claims without a valid token are dropped.`;
+A write that a person approved or rejected returns a decision token (like "c3:decision"); cite it when you mention that outcome. Every claim must cite at least one token from a tool result in this conversation. Claims without a valid token are dropped.`;
 
 const NOT_GROUNDED = 'No finding could be backed by the evidence the agent read.';
 export const ungrounded = (summary) => ({ summary, claims: [], dropped: [], grounded: false });
@@ -121,7 +121,12 @@ export function ground(text, validCites) {
 const textOf = (c) => (typeof c === 'string' ? c : (c ?? []).map((p) => p?.text ?? '').join(''));
 const excerpt = (v, n = 500) => {
   if (v === undefined || v === null) return undefined;
-  const s = typeof v === 'string' ? v : JSON.stringify(v);
+  let s;
+  try {
+    s = typeof v === 'string' ? v : (JSON.stringify(v) ?? String(v));
+  } catch {
+    s = `[unencodable ${typeof v}]`; // circular or BigInt: never let a log or trace line throw
+  }
   return s.length > n ? `${s.slice(0, n)}…` : s;
 };
 const clip = (s) => (s.length > MAX_RESULT ? `${s.slice(0, MAX_RESULT)}…[cut at ${MAX_RESULT} chars]` : s);
@@ -143,8 +148,10 @@ export function createAgent({
   dailyCap = 200, // model calls per install per day, shared with @codegeist/llm
   maxTokensPerCall = 4000,
   now = () => Date.now(),
-  log = (line) => console.log(JSON.stringify(line)),
+  log: rawLog = (line) => console.log(JSON.stringify(line)),
 }) {
+  // Logging never breaks a run: a throwing logger or an unencodable line is dropped.
+  const log = (line) => { try { rawLog(line); } catch {} };
   if (!NAME.test(name?.replace(/-/g, '_') ?? '')) throw new Error('createAgent: name must be kebab or snake case');
   const tools = defineTools(toolList);
   const mayDecide = canApprove ?? (({ run, accountId }) => accountId === run.startedBy);
@@ -213,6 +220,7 @@ export function createAgent({
       },
       // Tokens become citable only once the model has received them (see toolStep).
       cite: (id) => {
+        if (String(id) === 'decision') throw new Error('"decision" is reserved for approval records');
         const token = `${call.callId}:${id}`;
         (call.cites ??= []).push(token);
         return token;
@@ -223,6 +231,8 @@ export function createAgent({
 
   function finish(run, status, fields) {
     Object.assign(run, { status, calls: [] }, fields);
+    // What was actually proposed and decided comes from the run record, not from the model (#24).
+    if (run.answer) run.answer.actions = run.actions ?? [];
     event(run, 'finished', { status, reason: run.reason, answer: run.answer });
     log({ agent: name, runId: run.id, status, reason: run.reason, usage: run.usage, costUsd: run.costUsd });
   }
@@ -315,13 +325,27 @@ export function createAgent({
           out = { result: `[result could not be encoded: ${e.message}]` };
         }
       }
+      // A decided call gets a citable decision, approved or rejected, so the answer can mention it (#24).
+      const decision = call.decidedBy && { cite: `${call.callId}:decision`, approved: call.state !== 'rejected', by: call.decidedBy, at: call.decidedAt, ...(call.reason && { reason: call.reason }) };
+      if (decision) content = JSON.stringify({ id: call.callId, decision, ...out }); // decision first, so a cut result keeps it
       content ??= JSON.stringify({ id: call.callId, ...out });
       const sent = clip(content);
+      // Citable only if it reached the model and the call didn't fail: it proves the decision, and for an approval, that the write ran.
+      if (decision && !out.error && sent.includes(decision.cite) && !run.cites.includes(decision.cite)) run.cites.push(decision.cite);
       msgs.push({ role: 'tool', tool_call_id: call.id, name: call.name, content: sent });
       // Only tokens of a successful call that survived the cut can be cited.
       if (!out.error && !out.denied) for (const t of call.cites ?? []) if (sent.includes(t) && !run.cites.includes(t)) run.cites.push(t);
       delete call.cites;
       Object.assign(call, { done: true, ok: !out.error && !out.denied, ...(out.error && { error: out.error }) });
+      if (call.effect && call.effect !== 'read' && call.state !== 'error') {
+        (run.actions ??= []).push({
+          callId: call.callId, tool: call.name, effect: call.effect, args: JSON.stringify(call.args).length > 500 ? excerpt(call.args) : call.args,
+          decision: decision ? (decision.approved ? 'approved' : 'rejected') : 'allowed by policy',
+          by: call.decidedBy ?? null, at: call.decidedAt ?? null, ...(call.reason && { reason: call.reason }),
+          ok: call.ok, ...(out.error && { error: excerpt(out.error) }), ...(out.result?.readBack !== undefined && { readBack: excerpt(out.result.readBack) }),
+          ...(decision && { cite: decision.cite }),
+        });
+      }
       event(run, 'tool', { callId: call.callId, tool: call.name, effect: call.effect, args: call.args, ok: call.ok, denied: !!out.denied, error: excerpt(out.error), readBack: excerpt(out.result?.readBack) });
       log({ agent: name, runId: run.id, callId: call.callId, tool: call.name, ok: call.ok });
       await save(run, msgs).catch((e) => { throw Object.assign(e, { storage: true }); });
@@ -395,11 +419,17 @@ export function createAgent({
       };
       event(run, 'started', { goal, by: startedBy });
       await save(run, [{ role: 'user', content: goal }]);
+      // One retry: a push from a trigger has failed once with a bare 400 and worked on the next try (#22).
+      const detail = (e) => ({ error: e?.name, message: excerpt(e?.message), errorCode: e?.errorCode, details: excerpt(e?.details) });
       try {
-        await enqueue(run);
+        await enqueue(run).catch(async (e) => {
+          log({ agent: name, runId: run.id, msg: 'queue push failed, retrying once', ...detail(e) });
+          await enqueue(run);
+        });
       } catch (e) {
         finish(run, 'failed', { reason: `could not queue the first step: ${e?.message ?? e}` });
         await save(run);
+        log({ agent: name, runId: run.id, msg: 'queue push failed', ...detail(e) });
         throw e;
       }
       return { runId: run.id };
@@ -526,7 +556,10 @@ export function timelineRows(run, trace) {
     if (e.kind === 'started') row('started', 'Started', e.goal, e.at);
     else if (e.kind === 'model') {
       for (const p of e.planned) if (p.state === 'ask') row('proposed', `Proposed ${p.tool}`, JSON.stringify(p.args), e.at);
-    } else if (e.kind === 'decision') row(e.approved ? 'approved' : 'rejected', `${e.approved ? 'Approved' : 'Rejected'} by ${e.by}`, `${e.tool}${e.reason ? `: ${e.reason}` : ''}`, e.at);
+    } else if (e.kind === 'decision') {
+      row(e.approved ? 'approved' : 'rejected', e.approved ? 'Approved by' : 'Rejected by', `${e.tool}${e.reason ? `: ${e.reason}` : ''}`, e.at);
+      rows.at(-1).by = e.by; // an account ID: render it with the UI Kit User component, not as text (#23)
+    }
     else if (e.kind === 'tool') {
       if (e.denied) continue;
       if (!e.ok) row('failed', `Failed ${e.tool}`, e.error, e.at);

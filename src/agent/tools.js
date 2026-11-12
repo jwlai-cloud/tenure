@@ -8,6 +8,7 @@
 import { WEIGHTS, LEVELS, workTypeOf, summary } from '../lib/score.js';
 
 const BAD = Object.keys(WEIGHTS).filter((t) => WEIGHTS[t] < 0);
+export const VERDICTS = ['agent_fault', 'scope_change', 'mistaken_reopen', 'gate_takeover', 'unrelated', 'could_not_attribute'];
 const KEY = { type: 'string', pattern: '^[A-Z][A-Z0-9_]+-\\d+$', description: 'Jira work item key, e.g. TNR-3' };
 // Tools read as the app, so keep them to the project the run is about: a model steered by
 // text in a work item must not read another project's items for the person who started the run.
@@ -156,6 +157,26 @@ export function makeTools({ jira, route, store }) {
     },
   };
 
+  // The reviewer's classification, as a fixed value: evals check this, not the answer's wording.
+  // Read-only: it changes nothing; the run's trace keeps it.
+  const recordVerdict = {
+    name: 'record_verdict',
+    description: 'State your conclusion about the outcome, once, before your final answer. Changes nothing.',
+    effect: 'read',
+    schema: {
+      type: 'object',
+      properties: {
+        cause: { type: 'string', enum: VERDICTS, description: "agent_fault: the agent's work was wrong or incomplete. scope_change: the goal changed after it finished. mistaken_reopen: reopened by mistake and closed again. gate_takeover: a person took over only to close it past Tenure's gate. unrelated: something outside the agent's work. could_not_attribute: the evidence does not show a cause." },
+        reason: { type: 'string', maxLength: 400, description: 'One sentence on why' },
+      },
+      required: ['cause', 'reason'],
+      additionalProperties: false,
+    },
+    async run({ cause, reason }, ctx) {
+      return { cite: ctx.cite(`verdict:${cause}`), cause, reason: trim(reason, 400) };
+    },
+  };
+
   const recordOutcomeSignal = {
     name: 'record_outcome_signal',
     description: "Record one outcome signal against an agent's record, with the evidence for it. Only for outcomes you have verified with read tools. Changes the agent's score.",
@@ -209,5 +230,5 @@ export function makeTools({ jira, route, store }) {
     },
   };
 
-  return { getWorkItem, getWorkItemHistory, getWorkItemComments, getAgentRecord, listPastFailures, recordOutcomeSignal, proposeLevelChange };
+  return { getWorkItem, getWorkItemHistory, getWorkItemComments, getAgentRecord, listPastFailures, recordVerdict, recordOutcomeSignal, proposeLevelChange };
 }
