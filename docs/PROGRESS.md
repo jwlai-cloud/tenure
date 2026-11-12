@@ -12,7 +12,8 @@
 ### Checked on the dev site (Browser pane, Rovo Chat with Tenure Test Agent on TNR-9)
 - Logs show `get_work_item_history`, `get_work_item_comments` and `get_mission_brief` called through Rovo.
 - The answer named who reopened TNR-9 and quoted the comment's reason.
-- Found: the agent also said its docs level was "Trusted" and `check_autonomy` said "allowed", but it never called `check_autonomy`, and the record says Supervised. The old prompt line "Always state your level" invited this. Prompt fixed; not re-checked on the site.
+- Found: the agent also said its docs level was "Trusted" and `check_autonomy` said "allowed", but it never called `check_autonomy`, and the record says Supervised. The old prompt line "Always state your level" invited this. Prompt fixed. Re-checked: asked for comments and autonomy; logs show `get_work_item_comments` and `check_autonomy … -> allowed`, and the agent said "Supervised", matching the record.
+- After the review: the brief shows past failures from the work item's own project only, and uses the full description. Agent detection uses `appType`. Jira error text no longer reaches the caller. Actions route by module key, and an unknown module key returns an error.
 
 ### Not done (#22 stays open)
 - PR, CI, review and revert tools: wait on the Bitbucket workspace (ADR 0009).

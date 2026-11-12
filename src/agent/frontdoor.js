@@ -14,21 +14,24 @@ export function makeFrontDoor(tools) {
     if (!tool) throw new Error(`no tool ${name}`);
     if (tool.effect !== 'read') throw new Error(`${name} changes data and is not exposed directly`);
     const checked = checkArgs(tool, args);
-    if (!checked.ok) throw Object.assign(new Error(checked.error), { status: 400 });
+    if (!checked.ok) throw Object.assign(new Error(checked.error), { badArgs: true });
     const ctx = { runId: 'frontdoor', callId: 'f', input: { issueKey: args.key }, idempotencyKey: null, approvedBy: null, asApp: () => client, cite: (id) => id, log() {} };
     return tool.run(checked.value, ctx);
   }
 
   // get_mission_brief, built from get_work_item and list_past_failures.
   async function brief(issueKey, client) {
-    const item = await call('get_work_item', { key: issueKey }, client);
-    const { failures } = await call('list_past_failures', { workType: item.workType }, client);
+    const item = await call('get_work_item', { key: issueKey, full: true }, client);
+    // Tenure's records span projects, and Jira permissions don't cover them, so the user-facing
+    // brief only shows past failures from this work item's project.
+    const project = issueKey.split('-')[0];
+    const failures = (await call('list_past_failures', { workType: item.workType }, client)).failures.filter((f) => String(f.workItem ?? '').split('-')[0] === project);
     return missionBrief({
       issue: {
         key: item.key,
         summary: item.summary,
-        reporter: item.reporter ? { name: item.reporter } : null,
-        assignee: item.assignee ? { name: item.assignee.name, accountId: item.assignee.accountId, isAgent: item.assignee.accountType === 'app' } : null,
+        reporter: item.reporter,
+        assignee: item.assignee ? { name: item.assignee.name, accountId: item.assignee.accountId, isAgent: item.assignee.appType === 'agent' } : null,
       },
       text: item.description,
       workType: item.workType,

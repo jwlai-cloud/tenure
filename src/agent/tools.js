@@ -34,12 +34,28 @@ function adfText(node) {
 }
 
 export function makeTools({ jira, route, store }) {
+  // The issue's assignee field has no appType; the assignable-user search does (ADR 0005).
+  async function appTypeOf(ctx, key, user) {
+    if (user.accountType !== 'app') return null;
+    try {
+      const users = await jira(ctx.asApp(), route`/rest/api/3/user/assignable/search?issueKey=${key}&accountId=${user.accountId}`);
+      return users?.find((u) => u.accountId === user.accountId)?.appType ?? null;
+    } catch {
+      return null;
+    }
+  }
+
   const getWorkItem = {
     name: 'get_work_item',
     description: 'Read one Jira work item: summary, description, labels, work type, status, assignee and reporter.',
     effect: 'read',
-    schema: { type: 'object', properties: { key: KEY }, required: ['key'], additionalProperties: false },
-    async run({ key }, ctx) {
+    schema: {
+      type: 'object',
+      properties: { key: KEY, full: { type: 'boolean', description: 'Return the whole description instead of the first 3000 characters' } },
+      required: ['key'],
+      additionalProperties: false,
+    },
+    async run({ key, full = false }, ctx) {
       inScope(key, ctx);
       const i = await jira(ctx.asApp(), route`/rest/api/3/issue/${key}?fields=summary,description,labels,components,status,assignee,reporter`);
       const f = i.fields ?? {};
@@ -49,13 +65,13 @@ export function makeTools({ jira, route, store }) {
         cite: ctx.cite(i.key),
         key: i.key,
         summary: f.summary ?? '',
-        description: trim(adfText(f.description), 3000),
+        description: trim(adfText(f.description), full ? 30_000 : 3000),
         labels,
         workType: workTypeOf({ labels, components }),
         status: f.status?.name ?? null,
         statusCategory: f.status?.statusCategory?.key ?? null,
-        assignee: f.assignee ? { accountId: f.assignee.accountId, name: f.assignee.displayName, accountType: f.assignee.accountType } : null,
-        reporter: f.reporter?.displayName ?? null,
+        assignee: f.assignee ? { accountId: f.assignee.accountId, name: f.assignee.displayName, accountType: f.assignee.accountType, appType: await appTypeOf(ctx, i.key, f.assignee) } : null,
+        reporter: f.reporter ? { accountId: f.reporter.accountId, name: f.reporter.displayName } : null,
       };
     },
   };

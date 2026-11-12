@@ -75,13 +75,21 @@ export async function actions(payload, context) {
   try {
     let tool;
     let result;
-    if (moduleKey.includes('get-work-item-history') || moduleKey.includes('get-work-item-comments')) {
-      tool = moduleKey.includes('history') ? 'get_work_item_history' : 'get_work_item_comments';
+    // Route by module key. Without one (older Rovo payloads), fall back to the inputs.
+    const route_ = moduleKey
+      ? ['get-work-item-history', 'get-work-item-comments', 'check-autonomy', 'report-run', 'get-mission-brief'].find((k) => moduleKey.includes(k))
+      : payload.action ? 'check-autonomy' : payload.summary ? 'report-run' : 'get-mission-brief';
+    if (!route_) {
+      console.warn(`unknown action module ${moduleKey}`);
+      return { error: 'Unknown Tenure action.' };
+    }
+    if (route_ === 'get-work-item-history' || route_ === 'get-work-item-comments') {
+      tool = route_.replaceAll('-', '_');
       result = await frontDoor.call(tool, { key: issueKey }, asUser());
-    } else if (moduleKey.includes('check-autonomy') || payload.action) {
+    } else if (route_ === 'check-autonomy') {
       tool = 'check_autonomy';
       result = await t.checkAutonomy(asUser(), { issueKey, action: payload.action, agentAccountId: payload.agentAccountId, agentName: payload.agentName });
-    } else if (moduleKey.includes('report-run') || payload.summary) {
+    } else if (route_ === 'report-run') {
       tool = 'report_run';
       result = await t.reportRun(asUser(), { ...payload, issueKey }, context?.principal?.accountId ?? payload?.context?.accountId);
     } else {
@@ -92,8 +100,8 @@ export async function actions(payload, context) {
     console.log(`tool ${tool} ${issueKey} action=${payload.action ?? '-'} agent=${result.agent ?? '-'} -> ${result.decision ?? result.level ?? (result.recorded ? 'recorded' : 'ok')}`);
     return result;
   } catch (e) {
-    console.error(`action ${moduleKey} failed: ${e.message}`);
-    return { error: e.status === 404 ? `${issueKey} not found or you cannot see it.` : e.status === 400 ? e.message : 'Tenure could not answer. Try again.' };
+    console.error(`action ${moduleKey || '(no module key)'} failed: ${e.message}`);
+    return { error: e.status === 404 ? `${issueKey} not found or you cannot see it.` : e.badArgs ? e.message : 'Tenure could not answer. Try again.' };
   }
 }
 
