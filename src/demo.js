@@ -57,7 +57,7 @@ export async function demoProject({ accountId }) {
   await jira(asUser(), route`/rest/api/3/project`, {
     body: {
       key: PROJECT_KEY,
-      name: 'Tenure Demo',
+      name: PROJECT_KEY === 'TNR' ? 'Tenure Demo' : `Tenure Demo (${PROJECT_KEY})`,
       projectTypeKey: 'software',
       projectTemplateKey: 'com.pyxis.greenhopper.jira:gh-simplified-kanban-classic',
       leadAccountId: accountId,
