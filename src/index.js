@@ -4,7 +4,7 @@ import { asUser } from './atlassian.js';
 import { allRecords, getRun, getMeta } from './store.js';
 import { summary } from './lib/score.js';
 import * as t from './tenure.js';
-import { demoProject, demoHistory, demoIssues, demoGate, PROJECT_KEY } from './demo.js';
+import { demoProject, demoHistory, demoIssues, demoGate, demoKey } from './demo.js';
 import { gateKeyFrom } from './lib/gate.js';
 
 import { reviewer, briefer, reviewsFor, runBelongsTo, frontDoor, afterStep, latestBrief } from './agent/index.js';
@@ -59,13 +59,13 @@ const decide = (action) => async ({ payload, context }) => {
 resolver.define('approveReview', decide('approve'));
 resolver.define('rejectReview', decide('reject'));
 
-resolver.define('bitbucketSetup', ({ payload }) => bitbucketSetup({ projectKey: String(payload?.projectKey ?? PROJECT_KEY).toUpperCase(), repo: payload?.repo, rotate: payload?.rotate === true }));
+resolver.define('bitbucketSetup', async ({ payload }) => bitbucketSetup({ projectKey: String(payload?.projectKey ?? (await demoKey())).toUpperCase(), repo: payload?.repo, rotate: payload?.rotate === true }));
 
 resolver.define('getHome', async () => ({
   records: (await allRecords()).map((r) => ({ ...card(r, r.workType), workType: r.workType })),
   testAgent: await getMeta('testAgent'),
   lastAssignee: await getMeta('lastAssignee'),
-  projectKey: PROJECT_KEY,
+  projectKey: await demoKey(),
 }));
 
 resolver.define('demoProject', ({ context }) => demoProject({ accountId: context.accountId }));

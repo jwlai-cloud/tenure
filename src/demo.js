@@ -1,7 +1,8 @@
 // "Load demo data" (shared ADR 0003). Four short steps, each well under the 25 s resolver limit.
 // Safe to run twice: the seeded history is replaced, work items are added again.
 import { asUser, route, jira } from './atlassian.js';
-import { addSignal, clearAgent } from './store.js';
+import { addSignal, clearAgent, getMeta, setMeta } from './store.js';
+import { chooseDemoProject, isOurs, CANDIDATES, DEMO_NAME } from './lib/demokey.js';
 import { findTestAgent, TEST_AGENT_NAME } from './tenure.js';
 import { addGate } from './lib/gate.js';
 
@@ -13,7 +14,7 @@ const daysAgo = (d) => new Date(Date.now() - d * 86400_000).toISOString();
 const NOTE = 'Demo history';
 
 // Past outcomes. The test agent gets one Probation record (migration) and one Trusted record (docs).
-const history = (testAgentId) => [
+const history = (testAgentId, PROJECT_KEY) => [
   ...[
     ['completed', `${PROJECT_KEY}-101`],
     ['reverted', `${PROJECT_KEY}-102`, 'Migration locked the orders table for 9 minutes; reverted.'],
@@ -46,41 +47,51 @@ const ISSUES = [
   },
 ];
 
-// Step 1: the demo project.
+// Step 1: the demo project. Reuses Tenure's own demo project, never someone else's TNR, and picks a
+// free key and name when they are taken (#12). The key is remembered for the later steps.
 export async function demoProject({ accountId }) {
-  try {
-    await jira(asUser(), route`/rest/api/3/project/${PROJECT_KEY}`);
-    return { projectKey: PROJECT_KEY, created: false };
-  } catch (e) {
-    if (e.status !== 404) throw e;
+  const user = asUser();
+  const candidates = [...new Set([PROJECT_KEY, ...CANDIDATES])];
+  const existing = {};
+  for (const key of candidates) {
+    existing[key] = await jira(user, route`/rest/api/3/project/${key}`).catch((e) => {
+      if (e.status === 404) return null;
+      throw e;
+    });
+    if (!existing[key] || isOurs(existing[key])) break; // the first usable key decides
   }
-  await jira(asUser(), route`/rest/api/3/project`, {
-    body: {
-      key: PROJECT_KEY,
-      name: PROJECT_KEY === 'TNR' ? 'Tenure Demo' : `Tenure Demo (${PROJECT_KEY})`,
-      projectTypeKey: 'software',
-      projectTemplateKey: 'com.pyxis.greenhopper.jira:gh-simplified-kanban-classic',
-      leadAccountId: accountId,
-    },
-  });
-  return { projectKey: PROJECT_KEY, created: true };
+  const found = await jira(user, route`/rest/api/3/project/search?query=${DEMO_NAME}&maxResults=50`).catch(() => ({ values: [] }));
+  const choice = chooseDemoProject(candidates, existing, (found.values ?? []).map((p) => p.name));
+  if (!choice) throw new Error(`Projects ${candidates.join(', ')} are all in use. Rename one, or ask us for another key.`);
+  if (choice.create) {
+    await jira(user, route`/rest/api/3/project`, {
+      body: { key: choice.key, name: choice.name, projectTypeKey: 'software', projectTemplateKey: 'com.pyxis.greenhopper.jira:gh-simplified-kanban-classic', leadAccountId: accountId },
+    });
+  }
+  await setMeta('demoProjectKey', choice.key);
+  return { projectKey: choice.key, created: choice.create, name: choice.name };
 }
+
+// The demo project's key, as chosen by step 1 (TNR until then).
+export const demoKey = async () => (await getMeta('demoProjectKey')) ?? PROJECT_KEY;
 
 // Step 2: the history. Needs the test agent's Jira account, which exists once Rovo has the agent.
 export async function demoHistory() {
-  const agent = await findTestAgent(asUser(), PROJECT_KEY);
+  const key = await demoKey();
+  const agent = await findTestAgent(asUser(), key);
   if (!agent) throw new Error(`Could not find "${TEST_AGENT_NAME}" as a Jira user. Open Rovo once so the agent account is created, then try again.`);
   for (const id of [agent.accountId, 'demo:cursor', 'demo:copilot']) await clearAgent(id);
-  for (const s of history(agent.accountId)) await addSignal(s);
-  return { agent, signals: history(agent.accountId).length };
+  for (const s of history(agent.accountId, key)) await addSignal(s);
+  return { agent, signals: history(agent.accountId, key).length };
 }
 
 // Step 3: work items for the judge to assign to the test agent.
 export async function demoIssues() {
+  const key = await demoKey();
   const out = [];
   for (const i of ISSUES) {
     const created = await jira(asUser(), route`/rest/api/3/issue`, {
-      body: { fields: { project: { key: PROJECT_KEY }, issuetype: { name: 'Task' }, summary: i.summary, labels: i.labels, description: i.description } },
+      body: { fields: { project: { key }, issuetype: { name: 'Task' }, summary: i.summary, labels: i.labels, description: i.description } },
     });
     out.push({ key: created.key, summary: i.summary, workType: i.labels[0] });
   }
@@ -92,11 +103,12 @@ export async function demoIssues() {
 // `gateKey` is the validator's extension ARI, e.g. ari:cloud:ecosystem::extension/<app>/<env>/static/tenure-gate.
 export async function demoGate({ gateKey }) {
   const user = asUser();
-  const project = await jira(user, route`/rest/api/3/project/${PROJECT_KEY}`);
+  const key = await demoKey();
+  const project = await jira(user, route`/rest/api/3/project/${key}`);
   const schemes = await jira(user, route`/rest/api/3/workflowscheme/project?projectId=${project.id}`);
   const scheme = schemes.values?.[0]?.workflowScheme;
   const names = [...new Set([scheme?.defaultWorkflow, ...Object.values(scheme?.issueTypeMappings ?? {})].filter(Boolean))];
-  if (!names.length) throw new Error(`No workflow found for project ${PROJECT_KEY}.`);
+  if (!names.length) throw new Error(`No workflow found for project ${key}.`);
   const found = await jira(user, route`/rest/api/3/workflows?expand=values.transitions`, { body: { workflowNames: names } });
   // Only touch workflows that this project alone uses: the gate must not land on other projects.
   const own = [];
