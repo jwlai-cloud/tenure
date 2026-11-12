@@ -41,7 +41,7 @@ const decide = (action) => async ({ payload, context }) => {
   try {
     await reviewer[action](runId, String(payload.callId), { accountId: context.accountId, ...(payload.reason ? { reason: String(payload.reason).slice(0, 500) } : {}) });
   } catch (e) {
-    throw new Error(/not allowed/.test(e.message) ? 'Only a project admin can approve or reject this.' : e.message);
+    throw new Error(/not allowed/.test(e.message) ? 'Only a project admin or a Jira admin can approve or reject this.' : e.message);
   }
   return reviewsFor(issueKey);
 };

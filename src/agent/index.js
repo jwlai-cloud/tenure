@@ -10,14 +10,17 @@ import { reviewerConfig, reviewGoal } from './reviewer.js';
 import { jira } from '../atlassian.js';
 import * as store from '../store.js';
 
-// Approving changes an agent's standing, so only project admins may. This runs inside the
-// approve/reject resolver, where asUser() is the person clicking.
+// Approving changes an agent's standing, so only a project admin or a Jira admin may.
+// (On the dev site the project lead and site admin has ADMINISTER but not ADMINISTER_PROJECTS.)
+// This runs inside the approve/reject resolver, where asUser() is the person clicking.
+export const mayApprove = (perms) => perms?.ADMINISTER_PROJECTS?.havePermission === true || perms?.ADMINISTER?.havePermission === true;
+
 async function canApprove({ run }) {
   const projectKey = String(run.input?.issueKey ?? '').split('-')[0];
   if (!projectKey) return false;
   try {
-    const p = await jira(api.asUser(), route`/rest/api/3/mypermissions?projectKey=${projectKey}&permissions=ADMINISTER_PROJECTS`);
-    return p?.permissions?.ADMINISTER_PROJECTS?.havePermission === true;
+    const p = await jira(api.asUser(), route`/rest/api/3/mypermissions?projectKey=${projectKey}&permissions=ADMINISTER_PROJECTS,ADMINISTER`);
+    return mayApprove(p?.permissions);
   } catch (e) {
     console.warn(`permission check failed: ${e.message}`);
     return false;
