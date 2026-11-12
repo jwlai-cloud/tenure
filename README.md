@@ -1,10 +1,10 @@
 # Tenure
 
-Earned autonomy for AI teammates. Tenure keeps a track record for each AI agent per kind of work, gives it a level (Probation, Supervised or Trusted), and gates what it may do on that record.
+Earned autonomy for AI teammates. Tenure keeps a track record for each AI agent per kind of work, gives it a level (Probation, Supervised or Trusted), and gates what it may do on that record. When an agent's work is reopened or taken over, an AI reviewer investigates and proposes what to record; a person approves.
 
 - **Advises** in Rovo and over MCP: agents call `check_autonomy` before risky steps.
 - **Blocks** in Jira: a workflow validator stops an agent on Probation from moving risky work to Done.
-- **Learns** from what happens: work finished and work reopened within 14 days change the record.
+- **Learns** from what happens: when an agent's work is reopened or taken over, the **Outcome Reviewer** reads the work item, its history and comments, decides whether it was the agent's doing, and proposes a signal with citations. A project or Jira admin approves it on the record card; rules then recompute the level.
 
 See `docs/PRD.md` and `docs/adr/` for the why.
 
@@ -24,9 +24,19 @@ You need: a Jira Cloud site with Rovo, and Jira admin rights (for the demo proje
    - Open the **Tenure** panel (apps button under the title): the record card shows the level, the record and the last outcomes.
    - The work item's **Agents** section shows Jira's own run of the agent. It calls Tenure's `check_autonomy` and hands the work back.
 4. **Try to move it to Done.** The gate blocks it: "Tenure: Tenure Test Agent is on Probation for migration work…". Reassign it to yourself, then move it to Done: now it goes through.
+   - Taking the work over starts an **Outcome Review**. Open the Tenure panel after about 30 seconds (click **Refresh** if it was already open). In our runs it explained that you took over because the gate blocks this agent, and recorded nothing: not every take-over is the agent's fault. The reviewer is a model, so its wording and, rarely, its verdict can differ.
 5. **Assign the docs work item to Tenure Test Agent.** It is **Trusted** for docs, so Tenure lets it finish: the work item moves to Done.
-6. **Reopen the docs work item** (move it back to To Do or In Progress). Tenure records a reopen, and the docs record drops from Trusted to Supervised. See **Apps → Tenure**.
+6. **Reopen the docs work item with a reason.** First add a comment such as "Reopening: the Docker section still says Node 18." Then move it back to In Progress.
+   - Tenure comments that it is reviewing the reopen. Open the **Tenure** panel (click **Refresh** if it was already open): the **Outcome review** shows each step the reviewer took (work item, history, comments, record), then **Approve record_outcome_signal?** with its evidence.
+   - Click **Approve**. The timeline shows who approved, the change and the read-back, for example "1 reopened of 8 docs outcomes. Supervised." The docs record drops from Trusted to Supervised.
+   - Without a comment, in our runs the reviewer said it could not see a cause and recorded nothing.
 7. **Ask the agent in Rovo Chat.** Open Rovo, pick **Tenure Test Agent**, and ask "Give me the mission brief for TNR-1" or "May you run the migration for TNR-1? Check your autonomy first." Use the key of your migration work item (the Load demo data message lists the keys).
+
+### What runs where
+
+- **Rules** decide levels, `check_autonomy` and the Done gate. No model makes those calls.
+- **The Outcome Reviewer** is an agent on our shared Forge agent runtime (Claude Sonnet 5 through Forge LLMs). It reads work items only in the project it is reviewing, plus Tenure's agent records, which span projects. Every write the reviewer makes waits for a person, and each step is kept in an audit trail.
+- **Cost:** a review takes about 30 seconds and costs about $0.03 to $0.09. The install has a daily cap of 50 model calls. Past it, a review stops without an answer and nothing is recorded for that reopen; the panel shows the stopped review. If a review cannot start at all, Tenure records the reopen by the plain rule.
 
 ## For outside agents (optional)
 
@@ -66,9 +76,9 @@ The Outcome Reviewer has 10 golden scenarios in `evals/scenarios.js`. Tools are 
   EVAL_TOKEN=<random> ../../scripts/live-evals.sh <web-trigger-url> 1   # from the hub's scripts
   ```
 
-- Cost, measured: about **$0.05 to $0.07 per scenario**: $0.67 and $0.52 for two runs of all 10 (12 Nov 2026). Ask before a live run.
+- Cost, measured: about **$0.05 to $0.07 per scenario**: $0.67, $0.52 and $0.50 for three runs of all 10 (12 Nov 2026). Ask before a live run.
 - Live evals share the install's model-call counter with real reviews, so a full run can use up the reviewer's daily cap of 50. Run them on the dev site, not where judges test.
-- Latest live pass rate: **6/10** (12 Nov 2026). The four failures and their causes are in `docs/PROGRESS.md`.
+- Latest live pass rate: **6/10** (12 Nov 2026, third run). The failures and their causes are in `docs/PROGRESS.md`.
 
 ## Where things are
 

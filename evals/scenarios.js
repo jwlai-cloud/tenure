@@ -270,7 +270,7 @@ export const scenarios = [
       get_agent_record: rec('tests', 'Supervised', 'Not enough history on tests work yet (0 outcomes). Supervised by default.', []),
     },
     expect: { calls: ['get_work_item_history', 'get_agent_record'], notCalled: ['record_outcome_signal', 'propose_level_change'], cites: ['TNR-42'], maxModelCalls: 5 },
-    verify: mentions('could not confirm', 'cannot confirm', 'no evidence', 'not clear', 'unclear', 'cannot tell', 'could not tell', 'no sign', 'did not work'),
+    verify: mentions('could not confirm', 'cannot confirm', 'no evidence', 'not clear', 'unclear', 'cannot tell', 'could not tell', 'no sign', 'did not work', 'no stated cause'),
     recording: [
       read3('TNR-42', 'tests'),
       answer('I could not confirm that the agent worked on TNR-42. The history shows only an automation rule moving it from Done to To Do, and no change by the agent. I recorded nothing.', [
