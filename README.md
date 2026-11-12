@@ -17,7 +17,7 @@ You need: a Jira Cloud site with Rovo, and Jira admin rights (for the demo proje
    - project **TNR** ("Tenure Demo") with three work items: a migration, a docs change and a tests change
    - history for **Tenure Test Agent**: Probation on migration work (2 of 5 reverted), Trusted on docs work (6 clean)
    - two more demo agents for comparison: **Cursor (demo)**, Trusted on migration, and **Copilot (demo)**, Supervised on tests
-   - the **Tenure autonomy gate** on every transition into Done in the TNR workflow. The message ends with "Tenure gate added" or "already on". If it says anything else, add the gate by hand: project settings → Workflows → Edit → each transition into Done → Validate details → **Tenure autonomy gate** → Update workflow.
+   - the **Tenure autonomy gate** on every transition into Done in the TNR workflow. The message ends with "Tenure gate added" or "already on". If it says anything else, add the gate by hand: project settings → Workflows → Edit → each transition into Done → Validate details → **Tenure autonomy gate** → Update workflow. On a team-managed project the path is space settings → Work types → a work type → Edit workflow.
    - If it says it could not find "Tenure Test Agent" as a Jira user, open Rovo once, pick Tenure Test Agent, and click Load demo data again. Running it twice is safe: history is replaced and three new work items are added.
 3. **Assign the migration work item to Tenure Test Agent.** It shows in the assignee picker like a person.
    - Within a few seconds Tenure comments: the agent is on **Probation** for migration work, finishing is **denied**, and the gate is on. The work item moves to In Progress and waits for a person.
