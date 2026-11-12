@@ -12,7 +12,8 @@ export const VERDICTS = ['agent_fault', 'scope_change', 'mistaken_reopen', 'gate
 const KEY = { type: 'string', pattern: '^[A-Z][A-Z0-9_]+-\\d+$', description: 'Jira work item key, e.g. TNR-3' };
 // Tools read as the app, so keep them to the project the run is about: a model steered by
 // text in a work item must not read another project's items for the person who started the run.
-// The runtime does not enforce JSON-schema `pattern` (vendor/agent README), so check keys here.
+// The runtime enforces the schema (pattern included) since hub 5b871d9. These checks stay as a second
+// line of defence, because the key ends up inside JQL and must never depend on one layer.
 const KEY_RE = /^[A-Z][A-Z0-9_]+-\d+$/;
 const WORK_TYPE_RE = /^[a-z0-9_-]{1,40}$/;
 function inScope(key, ctx) {
@@ -163,7 +164,7 @@ export function makeTools({ jira, route, store }) {
       inScope(key, ctx); // checks the key format too
       if (!WORK_TYPE_RE.test(String(workType))) throw new Error(`${workType} is not a work type.`);
       const project = key.split('-')[0];
-      // Both values are checked against strict patterns above, so they are safe inside the JQL string.
+      // Both values are checked against strict patterns (schema and code), so they are safe inside the JQL string.
       const jql = `project = "${project}" AND labels = "${workType}" AND key != "${key}" ORDER BY updated DESC`;
       const res = await jira(ctx.asApp(), route`/rest/api/3/search/jql`, { body: { jql, maxResults: 10, fields: ['summary', 'status', 'assignee', 'updated', 'security'] } });
       // Items under issue-level security are left out: the answer may be shown to people who can't see them.

@@ -128,7 +128,7 @@ test('checkArgs: JSON schema subset', () => {
   } }]).values();
   assert.equal(checkArgs(t, { a: 'x', n: 2, tags: ['q'] }).ok, true);
   assert.match(checkArgs(t, {}).error, /args.a: required/);
-  assert.match(checkArgs(t, { a: 'z' }).error, /one of x, y/);
+  assert.match(checkArgs(t, { a: "z" }).error, /one of "x", "y"/);
   assert.match(checkArgs(t, { a: 'x', n: 1.5 }).error, /args.n: expected integer/);
   assert.match(checkArgs(t, { a: 'x', tags: [1] }).error, /args.tags\[0\]/);
   assert.match(checkArgs(t, { a: 'x', extra: 1 }).error, /args.extra: not allowed/);
@@ -136,6 +136,7 @@ test('checkArgs: JSON schema subset', () => {
 
 test('checkArgs: zod-like schema', () => {
   const fake = {
+    _zod: {},
     safeParse: (v) => (typeof v.key === 'string' ? { success: true, data: { key: v.key.toUpperCase() } } : { success: false, error: { issues: [{ path: ['key'], message: 'Expected string' }] } }),
     toJSONSchema: () => ({ $schema: 'x', type: 'object', properties: { key: { type: 'string' } } }),
   };
