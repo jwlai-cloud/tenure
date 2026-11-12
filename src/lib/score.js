@@ -30,10 +30,24 @@ export function workTypeOf({ labels = [], components = [] } = {}) {
 
 export const isRisky = (workType) => RISKY.includes(norm(workType));
 
+// A completion counts only once it has stood for 14 days with no reopen or take-over of the same
+// work item after it (ADR 0010). Until then it is pending; after a later failure it is void.
+export const SETTLE_MS = 14 * 24 * 3600 * 1000;
+const BAD_TYPES = Object.keys(WEIGHTS).filter((k) => WEIGHTS[k] < 0);
+
+export function completionState(s, signals, now) {
+  const failedLater = s.issueKey && signals.some((x) => BAD_TYPES.includes(x.type) && x.issueKey === s.issueKey && String(x.at) > String(s.at));
+  if (failedLater) return 'void';
+  const at = Date.parse(s.at);
+  return Number.isNaN(at) || now - at >= SETTLE_MS ? 'counted' : 'pending'; // no usable date: count it, never pending forever
+}
+
 // signals: [{ type, at, issueKey? }] -> record summary for one agent + work type.
-export function score(signals = [], t = THRESHOLDS) {
+export function score(signals = [], t = THRESHOLDS, now = Date.now()) {
+  const pending = signals.filter((s) => s.type === 'completed' && completionState(s, signals, now) === 'pending').length;
   const recent = [...signals]
     .filter((s) => WEIGHTS[s.type] !== undefined)
+    .filter((s) => s.type !== 'completed' || completionState(s, signals, now) === 'counted')
     .sort((a, b) => String(a.at).localeCompare(String(b.at)))
     .slice(-t.window);
   let good = 0;
@@ -52,12 +66,13 @@ export function score(signals = [], t = THRESHOLDS) {
   else if (rate < t.probationBelow) level = 'Probation';
   else if (rate >= t.trustedFrom && samples >= t.trustedMinSamples) level = 'Trusted';
   else level = 'Supervised';
-  return { level, samples, rate, counts, enoughHistory: samples >= t.minSamples };
+  return { level, samples, rate, counts, pending, enoughHistory: samples >= t.minSamples };
 }
 
 // One line a person reads, e.g. "2 of 5 migration jobs reverted. Probation."
 export function summary(rec, workType) {
-  if (!rec.enoughHistory) return `Not enough history on ${workType} work yet (${rec.samples} outcome${rec.samples === 1 ? '' : 's'}). Supervised by default.`;
+  const wait = rec.pending ? ` ${rec.pending} more finished, waiting out the 14-day check.` : '';
+  if (!rec.enoughHistory) return `Not enough history on ${workType} work yet (${rec.samples} outcome${rec.samples === 1 ? '' : 's'}). Supervised by default.${wait}`;
   const c = rec.counts;
   const jobs = rec.samples;
   const bad = [
@@ -68,7 +83,7 @@ export function summary(rec, workType) {
     c.build_failed && `${c.build_failed} broke the build`,
   ].filter(Boolean);
   const head = bad.length ? `${bad.join(', ')} of ${jobs} ${workType} outcomes` : `${jobs} clean ${workType} outcomes in a row`;
-  return `${head}. ${rec.level}.`;
+  return `${head}. ${rec.level}.${wait}`;
 }
 
 export const ACTIONS = ['open_pr', 'merge', 'migrate', 'deploy', 'complete'];

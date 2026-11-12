@@ -1,5 +1,13 @@
 # Tenure progress
 
+## 2026-11-12 — issue #7: when a completion counts, where thresholds live (ADR 0010)
+
+- A completion counts once it has stood 14 days with no later reopen or take-over of the same work item. Until then it is pending; after a failure it is void. Computed when the record is read, with no scheduled job.
+- The record line says how many completions are pending.
+- Thresholds stay one site-wide constant.
+- Demo history dates moved so all six docs completions count.
+- 1 new test (38 in total).
+
 ## 2026-11-12 — verdict tool for evals; runtime sync (hub d3bcf5f)
 
 ### Done
@@ -274,5 +282,3 @@
 
 ### Open questions
 - Should the app's trigger run stop writing a plan and only move the work item, now that Rovo runs the agent itself?
-- Completed is counted at Done; a reopen within 14 days then adds a negative signal. Should completed wait 14 days instead? Simpler now, but a level can rise before the work has proven itself.
-- Where do signal thresholds live: per project or per site? Today they are one constant in `src/lib/score.js`.

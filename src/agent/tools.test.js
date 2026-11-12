@@ -10,7 +10,7 @@ function fakeStore(seed = {}) {
   const k = (a, w) => `${a}:${w}`;
   const record = async (agentId, workType) => {
     const r = recs[k(agentId, workType)] ?? { agentId, workType, signals: [] };
-    return { ...r, ...effectiveLevel(score(r.signals), ovr[k(agentId, workType)], r.signals) };
+    return { ...r, ...effectiveLevel(score(r.signals, undefined, Date.parse('2026-12-01')), ovr[k(agentId, workType)], r.signals) };
   };
   return {
     recs,

@@ -19,7 +19,7 @@ const history = (testAgentId) => [
     ['reverted', 'TNR-104', 'Dropped a column still read by billing; reverted.'],
     ['completed', 'TNR-105'],
   ].map(([type, issueKey, note], i) => ({ agentId: testAgentId, agentName: TEST_AGENT_NAME, workType: 'migration', type, issueKey, note: note ?? NOTE, at: daysAgo(40 - i * 5) })),
-  ...Array.from({ length: 6 }, (_, i) => ({ agentId: testAgentId, agentName: TEST_AGENT_NAME, workType: 'docs', type: 'completed', issueKey: `TNR-${110 + i}`, note: NOTE, at: daysAgo(30 - i * 4) })),
+  ...Array.from({ length: 6 }, (_, i) => ({ agentId: testAgentId, agentName: TEST_AGENT_NAME, workType: 'docs', type: 'completed', issueKey: `TNR-${110 + i}`, note: NOTE, at: daysAgo(45 - i * 4) })),
   ...['merged_clean', 'merged_clean', 'merged_clean', 'merged_clean', 'merged_clean'].map((type, i) => ({ agentId: 'demo:cursor', agentName: 'Cursor (demo)', workType: 'migration', type, issueKey: `TNR-${120 + i}`, note: NOTE, at: daysAgo(35 - i * 6) })),
   ...['merged_clean', 'changes_requested', 'merged_clean', 'merged_clean'].map((type, i) => ({ agentId: 'demo:copilot', agentName: 'Copilot (demo)', workType: 'tests', type, issueKey: `TNR-${130 + i}`, note: NOTE, at: daysAgo(20 - i * 4) })),
 ];
