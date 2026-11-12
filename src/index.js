@@ -7,7 +7,7 @@ import * as t from './tenure.js';
 import { demoProject, demoHistory, demoIssues, demoGate, PROJECT_KEY } from './demo.js';
 import { gateKeyFrom } from './lib/gate.js';
 
-import { reviewer, reviewsFor, runBelongsTo } from './agent/index.js';
+import { reviewer, reviewsFor, runBelongsTo, frontDoor } from './agent/index.js';
 
 const resolver = new Resolver();
 
@@ -75,7 +75,10 @@ export async function actions(payload, context) {
   try {
     let tool;
     let result;
-    if (moduleKey.includes('check-autonomy') || payload.action) {
+    if (moduleKey.includes('get-work-item-history') || moduleKey.includes('get-work-item-comments')) {
+      tool = moduleKey.includes('history') ? 'get_work_item_history' : 'get_work_item_comments';
+      result = await frontDoor.call(tool, { key: issueKey }, asUser());
+    } else if (moduleKey.includes('check-autonomy') || payload.action) {
       tool = 'check_autonomy';
       result = await t.checkAutonomy(asUser(), { issueKey, action: payload.action, agentAccountId: payload.agentAccountId, agentName: payload.agentName });
     } else if (moduleKey.includes('report-run') || payload.summary) {
@@ -83,14 +86,14 @@ export async function actions(payload, context) {
       result = await t.reportRun(asUser(), { ...payload, issueKey }, context?.principal?.accountId ?? payload?.context?.accountId);
     } else {
       tool = 'get_mission_brief';
-      result = await t.getMissionBrief(asUser(), issueKey);
+      result = await frontDoor.brief(issueKey, asUser());
     }
     // One line per tool call, so a Rovo or MCP session can be traced in `forge logs`.
     console.log(`tool ${tool} ${issueKey} action=${payload.action ?? '-'} agent=${result.agent ?? '-'} -> ${result.decision ?? result.level ?? (result.recorded ? 'recorded' : 'ok')}`);
     return result;
   } catch (e) {
     console.error(`action ${moduleKey} failed: ${e.message}`);
-    return { error: e.status === 404 ? `${issueKey} not found or you cannot see it.` : 'Tenure could not answer. Try again.' };
+    return { error: e.status === 404 ? `${issueKey} not found or you cannot see it.` : e.status === 400 ? e.message : 'Tenure could not answer. Try again.' };
   }
 }
 

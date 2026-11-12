@@ -1,10 +1,9 @@
 // Tenure's Jira-side operations: record lookups, signals from Jira events, the test agent run,
 // the workflow gate and the three MCP tools. Everything here runs in the Jira installation,
 // so it all shares one Forge storage (ADR 0006).
-import { asApp, route, jira, getIssue, getUser, addComment, adfText } from './atlassian.js';
+import { asApp, route, jira, getIssue, getUser, addComment } from './atlassian.js';
 import { addSignal, record, allRecords, getDoneAt, setDoneAt, setRun, getRun, getMeta, setMeta } from './store.js';
 import { workTypeOf, decide, blocksDone, summary, isReopen } from './lib/score.js';
-import { missionBrief } from './lib/brief.js';
 import { pickAgent, nameId } from './lib/agent.js';
 import { startReview } from './agent/index.js';
 
@@ -229,11 +228,6 @@ export async function validate({ issue, transition }) {
 
 // ---------- MCP tools (rovo:mcp + rovo:agent actions, ADR 0004) ----------
 
-export async function getMissionBrief(client, issueKey) {
-  const issue = await getIssueWithAgent(client, issueKey);
-  const workType = workTypeOf(issue);
-  return missionBrief({ issue, text: adfText(issue.description), workType, records: (await allRecords()).filter((r) => r.workType === workType) });
-}
 
 // Resolve an agent named by the caller to a ledger ID: our test agent, another Jira agent
 // account with that display name, or a name-only ID for agents outside Jira.

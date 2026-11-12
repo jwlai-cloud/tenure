@@ -6,6 +6,7 @@ import { Queue } from '@forge/events';
 import api, { route } from '@forge/api';
 import { createAgent, timelineRows } from '@codegeist/agent';
 import { makeTools } from './tools.js';
+import { makeFrontDoor } from './frontdoor.js';
 import { reviewerConfig, reviewGoal } from './reviewer.js';
 import { jira } from '../atlassian.js';
 import * as store from '../store.js';
@@ -27,8 +28,13 @@ async function canApprove({ run }) {
   }
 }
 
+const tools = makeTools({ jira, route, store });
+
+// Rovo actions and rovo:mcp use the same read tools, as the calling user.
+export const frontDoor = makeFrontDoor(tools);
+
 export const reviewer = createAgent({
-  ...reviewerConfig(Object.values(makeTools({ jira, route, store })), { canApprove }),
+  ...reviewerConfig(Object.values(tools), { canApprove }),
   chat,
   kvs,
   api,
