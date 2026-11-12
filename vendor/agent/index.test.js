@@ -268,3 +268,87 @@ test('an assistant turn with only tool calls carries no empty text (Forge reject
   const turn = chat.requests[1].messages.find((m) => m.role === 'assistant');
   assert.deepEqual(turn.content, []);
 });
+
+// ---- #28: refused calls must not poison the history ----
+
+test('bad or missing tool-call arguments are stored as a JSON object string, and the next model call works', async () => {
+  const odd = (args) => ({ choices: [{ finish_reason: 'tool_use', message: { role: 'assistant', content: '', tool_calls: [{ id: 't1', type: 'function', index: 0, function: { name: 'get_issue', ...(args !== undefined && { arguments: args }) } }] } }], usage: {} });
+  for (const bad of ['', '{"key": "X-1"', '[1,2]', 7, null, undefined, '"X-1"']) {
+    const { agent, queue, chat } = setup([odd(bad), say('done')]);
+    const { runId } = await agent.start({ goal: 'g' });
+    await drain(agent, queue);
+    const run = await agent.get(runId);
+    assert.equal(run.status, 'done', `arguments ${JSON.stringify(bad)}`);
+    // What Forge receives on the next call: every stored tool_call has object arguments.
+    const turn = chat.requests[1].messages.find((m) => m.tool_calls);
+    assert.equal(turn.tool_calls[0].function.arguments, '{}', `stored for ${JSON.stringify(bad)}`); // scriptedChat also checks Forge's shape
+    const result = JSON.parse(chat.requests[1].messages.at(-1).content);
+    assert.ok(result.error, `refusal kept as the tool result for ${JSON.stringify(bad)}`);
+  }
+});
+
+test('valid string arguments are stored as the same JSON object string', async () => {
+  const str = { choices: [{ finish_reason: 'tool_use', message: { role: 'assistant', content: '', tool_calls: [{ id: 't1', type: 'function', index: 0, function: { name: 'get_issue', arguments: '{"key":"X-1"}' } }] } }], usage: {} };
+  const { agent, queue, chat } = setup([str, say('done')]);
+  await agent.start({ goal: 'g' });
+  await drain(agent, queue);
+  assert.equal(chat.requests[1].messages.find((m) => m.tool_calls).tool_calls[0].function.arguments, '{"key":"X-1"}');
+  assert.equal(JSON.parse(chat.requests[1].messages.at(-1).content).result.key, 'X-1');
+});
+
+test('a call with no function, name or id still pairs with its tool result; a mixed turn runs the valid call', async () => {
+  const reply = { choices: [{ finish_reason: 'tool_use', message: { role: 'assistant', content: '', tool_calls: [
+    { type: 'function' }, // no id, no function
+    null,
+    { id: 't3', type: 'function', function: { name: 'get_issue', arguments: { key: 'X-1' } } }, // object args, the normal Forge shape
+  ] } }], usage: {} };
+  const { agent, queue, chat } = setup([reply, say('done')]);
+  const { runId } = await agent.start({ goal: 'g' });
+  await drain(agent, queue);
+  assert.equal((await agent.get(runId)).status, 'done');
+  const msgs = chat.requests[1].messages;
+  const turn = msgs.find((m) => m.tool_calls);
+  const ids = turn.tool_calls.map((c) => c.id);
+  assert.equal(new Set(ids).size, 3);
+  assert.ok(ids.every(Boolean));
+  assert.ok(turn.tool_calls.every((c) => c.function.name && typeof c.function.arguments === 'string'));
+  assert.equal(turn.tool_calls[2].function.arguments, '{"key":"X-1"}'); // object arguments are sent back as a string
+  const results = msgs.filter((m) => m.role === 'tool');
+  assert.deepEqual(results.map((m) => m.tool_call_id).sort(), [...ids].sort());
+  assert.equal(JSON.parse(results.find((m) => m.tool_call_id === 't3').content).result.key, 'X-1');
+});
+
+test('calls beyond the per-turn limit are stored with string arguments too', async () => {
+  const calls = Array.from({ length: 10 }, (_, i) => ({ id: `t${i}`, type: 'function', index: i, function: { name: 'get_issue', arguments: i === 9 ? '{bad' : { key: 'X-1' } } }));
+  const { agent, queue, chat } = setup([{ choices: [{ finish_reason: 'tool_use', message: { role: 'assistant', content: '', tool_calls: calls } }], usage: {} }, say('done')]);
+  const { runId } = await agent.start({ goal: 'g' });
+  await drain(agent, queue);
+  assert.equal((await agent.get(runId)).status, 'done');
+  assert.equal(chat.requests[1].messages.find((m) => m.tool_calls).tool_calls[9].function.arguments, '{}');
+});
+
+test('the fake model rejects what Forge rejects', async () => {
+  const { checkForgeRequest } = await import('./testing.js');
+  const tc = (args) => ({ role: 'assistant', content: [], tool_calls: [{ id: 't1', type: 'function', function: { name: 'x', arguments: args } }] });
+  const res = { role: 'tool', tool_call_id: 't1', content: '{}' };
+  assert.throws(() => checkForgeRequest({ messages: [tc({ a: 1 }), res] }), /Cannot deserialize value of type String from object/);
+  assert.throws(() => checkForgeRequest({ messages: [tc('{bad'), res] }), /valid dictionary/);
+  assert.throws(() => checkForgeRequest({ messages: [tc('[1]'), res] }), /valid dictionary/);
+  assert.throws(() => checkForgeRequest({ messages: [tc('{}')] }), /have no tool result/);
+  assert.throws(() => checkForgeRequest({ messages: [{ role: 'assistant', content: '' }] }), /non-empty/);
+  assert.doesNotThrow(() => checkForgeRequest({ messages: [tc('{"a":1}'), res] }));
+});
+
+test('duplicate tool-call ids and unencodable object arguments are stored safely', async () => {
+  const big = { choices: [{ finish_reason: 'tool_use', message: { role: 'assistant', content: '', tool_calls: [
+    { id: 'dup', type: 'function', function: { name: 'get_issue', arguments: '{"key":"X-1"}' } },
+    { id: 'dup', type: 'function', function: { name: 'get_issue', arguments: { key: 'X-2', n: 10n } } },
+  ] } }], usage: {} };
+  const { agent, queue, chat } = setup([big, say('done')]);
+  const { runId } = await agent.start({ goal: 'g' });
+  await drain(agent, queue);
+  assert.equal((await agent.get(runId)).status, 'done'); // scriptedChat checked the shape Forge needs
+  const calls = chat.requests[1].messages.find((m) => m.tool_calls).tool_calls;
+  assert.equal(new Set(calls.map((c) => c.id)).size, 2);
+  assert.equal(calls[1].function.arguments, '{}');
+});

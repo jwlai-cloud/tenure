@@ -198,6 +198,18 @@ export function ground(text, validCites) {
 
 // ---------- runtime ----------
 
+// A tool call's arguments as a plain object: parsed if a string, {} if missing or empty, null if anything else.
+const argsObject = (a) => {
+  if (a === undefined || a === null || a === '') return {};
+  if (typeof a === 'string') {
+    try {
+      a = JSON.parse(a);
+    } catch {
+      return null;
+    }
+  }
+  return typeof a === 'object' && a !== null && !Array.isArray(a) ? a : null;
+};
 const textOf = (c) => (typeof c === 'string' ? c : (c ?? []).map((p) => p?.text ?? '').join(''));
 const excerpt = (v, n = 500) => {
   if (v === undefined || v === null) return undefined;
@@ -227,6 +239,7 @@ export function createAgent({
   budget = {},
   dailyCap = 200, // model calls per install per day, shared with @codegeist/llm
   maxTokensPerCall = 4000,
+  pushRetryDelayMs = 1000, // wait before retrying a failed first queue push (#22)
   now = () => Date.now(),
   log: rawLog = (line) => console.log(JSON.stringify(line)),
 }) {
@@ -340,9 +353,23 @@ export function createAgent({
     run.costUsd = costUsd(run.model, run.usage);
     log({ agent: name, runId: run.id, step: run.step, model: run.model, ms: now() - t0, tokensIn: usage.in, tokensOut: usage.out, costUsd: costUsd(run.model, usage) });
 
-    const toolCalls = msg.tool_calls ?? [];
+    // Every call gets an id and a name, so each stored tool_use has a matching tool result (#28).
+    const seen = new Set();
+    const toolCalls = (Array.isArray(msg.tool_calls) ? msg.tool_calls : []).map((tc, i) => {
+      const t = typeof tc === 'object' && tc !== null ? tc : {};
+      let id = t.id || `call_${run.step}_${i}`;
+      if (seen.has(id)) id = `${id}_${i}`; // ids must be unique, or results can't pair
+      seen.add(id);
+      return { ...t, id, type: t.type ?? 'function', function: { name: t.function?.name || 'missing_tool_name', arguments: t.function?.arguments } };
+    });
     // Forge rejects an empty text block, so a turn with only tool calls gets no text part.
-    msgs.push({ role: 'assistant', content: textOf(msg.content).trim() ? textOf(msg.content) : [], ...(toolCalls.length && { tool_calls: toolCalls }) });
+    // Stored arguments are always a JSON string of an object, the shape Forge's chat API returns and requires:
+    // an object fails ("Cannot deserialize value of type String from Object"), and a string that isn't a JSON
+    // object fails ("tool_use.input: Input should be a valid dictionary"). Refused calls get "{}"; the refusal
+    // stays the tool result (#28).
+    const asJson = (a) => { try { return JSON.stringify(argsObject(a) ?? {}); } catch { return '{}'; } }; // BigInt or circular
+    const stored = toolCalls.map((tc) => ({ ...tc, function: { ...tc.function, arguments: asJson(tc.function?.arguments) } }));
+    msgs.push({ role: 'assistant', content: textOf(msg.content).trim() ? textOf(msg.content) : [], ...(stored.length && { tool_calls: stored }) });
     run.calls = toolCalls.map((tc, i) => (i < MAX_CALLS_PER_TURN ? planCall(run, tc) : { callId: `c${++run.callCount}`, id: tc.id, name: tc.function?.name, state: 'error', error: `at most ${MAX_CALLS_PER_TURN} tool calls per turn` }));
     event(run, 'model', {
       model: run.model, ms: now() - t0, tokensIn: usage.in, tokensOut: usage.out, costUsd: costUsd(run.model, usage),
@@ -359,14 +386,8 @@ export function createAgent({
     const base = { callId, id: tc.id, name: tc.function?.name };
     const tool = tools.get(base.name);
     if (!tool) return { ...base, state: 'error', error: `unknown tool "${base.name}". Tools: ${[...tools.keys()].join(', ')}` };
-    let args = tc.function.arguments ?? {};
-    if (typeof args === 'string') {
-      try {
-        args = JSON.parse(args || '{}');
-      } catch {
-        return { ...base, state: 'error', error: 'arguments are not valid JSON' };
-      }
-    }
+    const args = argsObject(tc.function?.arguments);
+    if (!args) return { ...base, state: 'error', error: 'the arguments you sent were not a JSON object, so they were dropped and the tool did not run' };
     const chk = checkArgs(tool, args);
     if (!chk.ok) return { ...base, args, state: 'error', error: `invalid arguments: ${chk.error}` };
     const call = { ...base, effect: tool.effect, args: chk.value };
@@ -504,6 +525,7 @@ export function createAgent({
       try {
         await enqueue(run).catch(async (e) => {
           log({ agent: name, runId: run.id, msg: 'queue push failed, retrying once', ...detail(e) });
+          await new Promise((r) => setTimeout(r, pushRetryDelayMs)); // two immediate tries both failed on Forge
           await enqueue(run);
         });
       } catch (e) {
