@@ -23,6 +23,13 @@
   - After the fix: TNRX created, gate added, TNRX-1..3 created, Probation on migration and Trusted on docs.
   - Variable removed and TNR's demo reloaded (TNR-11..13).
 
+### After review
+- The runtime does not enforce JSON-schema `pattern`, so a crafted key or work type could have widened the JQL to other projects. Keys and work types are now checked in code (`inScope` checks the key format for every tool). Tested with hostile values.
+- Restricted comments (role or group visibility, JSM internal) and issues under issue security are left out of tool results, because briefs and reviews are shown to anyone who can see the work item.
+- Briefs stop at 25 model calls a day (`BRIEF_DAILY_CAP`), so reviews keep at least half of the shared 50. A brief is not restarted while the same agent already has one running or done.
+- A brief is shown only while the work item is assigned to the agent it was written for. Reading it can't break the panel or the rule-built brief.
+- 2 more tests (56 in total).
+
 ### Open
 - Load demo data fails if the site already has a project named "Tenure Demo" under another key. Rare for a judge, but a clean-install risk for #12.
 

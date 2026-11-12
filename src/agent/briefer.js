@@ -35,5 +35,7 @@ export const briefConfig = (tools) => ({
   policy: () => false, // read-only agent: no write tools at all
   model: 'claude-sonnet-5',
   budget: { maxSteps: 6, maxTokens: 80_000 },
-  dailyCap: capFrom(process.env.REVIEWER_DAILY_CAP), // same per-install counter and cap as reviews
+  // The install's model-call counter is shared with reviews. Briefs stop at 25 calls a day, so at
+  // least half of the reviewer's 50 stays for reviews (BRIEF_DAILY_CAP overrides it).
+  dailyCap: capFrom(process.env.BRIEF_DAILY_CAP, 25),
 });

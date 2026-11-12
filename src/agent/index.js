@@ -54,30 +54,50 @@ export const briefer = createAgent({
 });
 
 // One brief per assignment (`onceKey`, e.g. the changelog ID). Runs from a trigger: asApp only.
-export async function startBrief({ issueKey, agentName }, onceKey) {
+// Skipped when the same agent already has a brief that is running or finished.
+export async function startBrief({ issueKey, agentId, agentName }, onceKey) {
+  const prev = await kvs.get(`brief:${issueKey}`).catch(() => null);
+  if (prev?.agentId === agentId) {
+    const run = await briefer.get(prev.runId).catch(() => null);
+    if (run && ['queued', 'running', 'done'].includes(run.status)) return null;
+  }
+  const key = `brief-once:${issueKey}:${onceKey}`;
   try {
-    await kvs.set(`brief-once:${issueKey}:${onceKey}`, true, { keyPolicy: 'FAIL_IF_EXISTS', ttl: { value: 30, unit: 'DAYS' } });
+    await kvs.set(key, true, { keyPolicy: 'FAIL_IF_EXISTS', ttl: { value: 30, unit: 'DAYS' } });
   } catch {
     return null; // duplicate delivery
   }
-  const { runId } = await briefer.start({ goal: briefGoal({ issueKey, agentName }), input: { issueKey, projectOnly: true } });
-  await kvs.set(`brief:${issueKey}`, runId);
-  return runId;
+  try {
+    const { runId } = await briefer.start({ goal: briefGoal({ issueKey, agentName }), input: { issueKey, projectOnly: true } });
+    await kvs.set(`brief:${issueKey}`, { runId, agentId });
+    return runId;
+  } catch (e) {
+    await kvs.delete(key).catch(() => {}); // let a later delivery try again
+    throw e;
+  }
 }
 
-// The latest agent-written brief for a work item: claims with the IDs they cite.
-export async function latestBrief(issueKey) {
-  const runId = await kvs.get(`brief:${issueKey}`);
-  if (!runId) return null;
-  const run = await briefer.get(runId);
-  if (!run) return null;
-  const sourcesOf = (cites) => [...new Set((cites ?? []).map((t) => String(t).split(':').slice(1).join(':')))];
-  return {
-    status: run.status,
-    at: run.createdAt ?? null,
-    summary: run.answer?.summary ?? null,
-    claims: (run.answer?.claims ?? []).map((c) => ({ text: c.text, sources: sourcesOf(c.cites) })),
-  };
+// The latest agent-written brief for a work item, if it was written for `assigneeId`: claims with
+// the IDs they cite. Never throws: the rule-built brief must still work.
+export async function latestBrief(issueKey, assigneeId) {
+  try {
+    let stored = await kvs.get(`brief:${issueKey}`);
+    // ponytail: briefs stored before agentId was kept are a bare run ID; treat them as current. Drop after the next demo reset.
+    if (typeof stored === 'string') stored = { runId: stored, agentId: assigneeId };
+    if (!stored?.runId || stored.agentId !== assigneeId) return null;
+    const run = await briefer.get(stored.runId);
+    if (!run) return null;
+    const sourcesOf = (cites) => [...new Set((cites ?? []).map((t) => String(t).split(':').slice(1).join(':')))];
+    return {
+      status: run.status,
+      at: run.createdAt ?? null,
+      summary: run.answer?.summary ?? null,
+      claims: (run.answer?.claims ?? []).map((c) => ({ text: c.text, sources: sourcesOf(c.cites) })),
+    };
+  } catch (e) {
+    console.warn(`brief for ${issueKey} could not be read: ${e.message}`);
+    return null;
+  }
 }
 
 const onceKey_ = (input, onceKey) => `review-once:${input.issueKey}:${onceKey}`;

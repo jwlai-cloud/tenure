@@ -156,7 +156,7 @@ async function onAgentAssigned(issueId, changelogId) {
   try {
     const issue = await getIssueWithAgent(asApp(), issueId);
     if (!issue.assignee?.isAgent) return;
-    await startBrief({ issueKey: issue.key, agentName: issue.assignee.name }, changelogId ?? `${issue.assignee.accountId}:${new Date().toISOString().slice(0, 13)}`);
+    await startBrief({ issueKey: issue.key, agentId: issue.assignee.accountId, agentName: issue.assignee.name }, changelogId ?? `${issue.assignee.accountId}:${new Date().toISOString().slice(0, 13)}`);
   } catch (e) {
     console.warn(`mission brief could not start for ${issueId}: ${e.message}`); // the rule-built brief still works
   }

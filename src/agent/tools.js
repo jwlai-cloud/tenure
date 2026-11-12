@@ -12,7 +12,11 @@ export const VERDICTS = ['agent_fault', 'scope_change', 'mistaken_reopen', 'gate
 const KEY = { type: 'string', pattern: '^[A-Z][A-Z0-9_]+-\\d+$', description: 'Jira work item key, e.g. TNR-3' };
 // Tools read as the app, so keep them to the project the run is about: a model steered by
 // text in a work item must not read another project's items for the person who started the run.
+// The runtime does not enforce JSON-schema `pattern` (vendor/agent README), so check keys here.
+const KEY_RE = /^[A-Z][A-Z0-9_]+-\d+$/;
+const WORK_TYPE_RE = /^[a-z0-9_-]{1,40}$/;
 function inScope(key, ctx) {
+  if (!KEY_RE.test(String(key))) throw new Error(`${key} is not a work item key.`);
   const project = String(ctx.input?.issueKey ?? ctx.input?.projectKey ?? '').split('-')[0];
   if (!project || String(key).split('-')[0] !== project) throw new Error(`${key} is outside this run's project${project ? ` (${project})` : ''}.`);
 }
@@ -105,7 +109,9 @@ export function makeTools({ jira, route, store }) {
     async run({ key }, ctx) {
       inScope(key, ctx);
       const page = await jira(ctx.asApp(), route`/rest/api/3/issue/${key}/comment?orderBy=-created&maxResults=20`);
-      const comments = (page.comments ?? []).map((c) => ({
+      // Restricted comments (role or group visibility, or JSM internal notes) are left out: answers
+      // built from them are shown to people who may not be allowed to read them.
+      const comments = (page.comments ?? []).filter((c) => !c.visibility && c.jsdPublic !== false).map((c) => ({
         at: c.created,
         by: c.author?.displayName ?? null,
         byApp: c.author?.accountType === 'app', // Tenure's own comments and other bots
@@ -154,12 +160,14 @@ export function makeTools({ jira, route, store }) {
       additionalProperties: false,
     },
     async run({ key, workType }, ctx) {
-      inScope(key, ctx);
+      inScope(key, ctx); // checks the key format too
+      if (!WORK_TYPE_RE.test(String(workType))) throw new Error(`${workType} is not a work type.`);
       const project = key.split('-')[0];
-      // Both values are pattern-checked above, so they are safe inside the JQL string.
+      // Both values are checked against strict patterns above, so they are safe inside the JQL string.
       const jql = `project = "${project}" AND labels = "${workType}" AND key != "${key}" ORDER BY updated DESC`;
-      const res = await jira(ctx.asApp(), route`/rest/api/3/search/jql`, { body: { jql, maxResults: 10, fields: ['summary', 'status', 'assignee', 'updated'] } });
-      const items = (res.issues ?? []).map((i) => ({
+      const res = await jira(ctx.asApp(), route`/rest/api/3/search/jql`, { body: { jql, maxResults: 10, fields: ['summary', 'status', 'assignee', 'updated', 'security'] } });
+      // Items under issue-level security are left out: the answer may be shown to people who can't see them.
+      const items = (res.issues ?? []).filter((i) => !i.fields?.security).map((i) => ({
         cite: ctx.cite(i.key),
         key: i.key,
         summary: trim(i.fields?.summary, 200),

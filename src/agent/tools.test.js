@@ -209,3 +209,19 @@ test('list_past_failures can be limited to the run\'s project', async () => {
   assert.deepEqual(all.failures.map((f) => f.workItem).sort(), ['HR-7', 'TNR-2']);
   assert.deepEqual(mine.failures.map((f) => f.workItem), ['TNR-2']);
 });
+
+test('hostile keys and work types never reach JQL', async () => {
+  const tools = makeTools({ jira: async () => assert.fail('must not call Jira'), route, store: fakeStore() });
+  await assert.rejects(tools.searchRelatedWork.run({ key: 'TNR-1" OR project = "HR', workType: 'migration' }, ctx()), /not a work item key/);
+  await assert.rejects(tools.searchRelatedWork.run({ key: 'TNR-1', workType: 'x" OR project = "HR' }, ctx()), /not a work type/);
+  await assert.rejects(tools.getWorkItem.run({ key: 'TNR-1 OR 1=1' }, ctx()), /not a work item key/);
+});
+
+test('restricted comments and secured issues are left out', async () => {
+  const comments = { comments: [{ created: 't', author: { displayName: 'A' }, body: { type: 'doc', content: [] } }, { created: 't', author: { displayName: 'B' }, visibility: { type: 'role', value: 'Admins' }, body: { type: 'doc', content: [] } }, { created: 't', author: { displayName: 'C' }, jsdPublic: false, body: { type: 'doc', content: [] } }] };
+  const c = await makeTools({ jira: async () => comments, route, store: fakeStore() }).getWorkItemComments.run({ key: 'TNR-1' }, ctx());
+  assert.deepEqual(c.comments.map((x) => x.by), ['A']);
+  const issues = { issues: [{ key: 'TNR-2', fields: { summary: 'open' } }, { key: 'TNR-3', fields: { summary: 'secret', security: { id: '1' } } }] };
+  const r = await makeTools({ jira: async () => issues, route, store: fakeStore() }).searchRelatedWork.run({ key: 'TNR-1', workType: 'docs' }, ctx());
+  assert.deepEqual(r.items.map((x) => x.key), ['TNR-2']);
+});

@@ -30,7 +30,7 @@ resolver.define('getPanel', async ({ context }) => {
     peers: (await t.peers(workType)).map((r) => ({ agentName: r.agentName, level: r.level, samples: r.samples, summary: summary(r, workType) })),
     run: await getRun(issue.key),
     reviews: await reviewsFor(issue.key),
-    brief: await latestBrief(issue.key),
+    brief: await latestBrief(issue.key, issue.assignee?.accountId),
   };
 });
 
@@ -96,7 +96,9 @@ export async function actions(payload, context) {
     } else {
       tool = 'get_mission_brief';
       // The rule-built brief always; the agent-written, cited brief when one has run (#23).
-      result = { ...(await frontDoor.brief(issueKey, asUser())), agentBrief: await latestBrief(issueKey) };
+      const ruleBrief = await frontDoor.brief(issueKey, asUser()); // as the caller: fails if they can't see the item
+      const assignee = ruleBrief.owners?.find((o) => o.role === 'assignee');
+      result = { ...ruleBrief, agentBrief: assignee?.isAgent ? await latestBrief(issueKey, assignee.accountId) : null };
     }
     // One line per tool call, so a Rovo or MCP session can be traced in `forge logs`.
     console.log(`tool ${tool} ${issueKey} action=${payload.action ?? '-'} agent=${result.agent ?? '-'} -> ${result.decision ?? result.level ?? (result.recorded ? 'recorded' : 'ok')}`);
