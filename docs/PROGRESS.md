@@ -16,6 +16,7 @@
 ### Not checked on the site
 - Nothing new runs on the site in this change. The deploy only proves the bundle still builds with `vendor/agent`.
 
+
 ## 2026-11-12 — issue #22, part 1: agent tools as plain functions (ADR 0008)
 
 ### Done
@@ -32,6 +33,12 @@
 
 ### Not checked on the site
 - The ledger change is deployed with the next site batch. The gate and `check_autonomy` read levels through the same `record()`.
+
+
+## 2026-11-12 — issue #4: README with judge steps
+
+- `README.md`: what Tenure does, a 3-minute judge path (install, Load demo data, assign the migration and docs work items, try Done, reopen, Rovo Chat), the optional MCP setup, dev commands and a file map.
+- Every judge step is something checked on the dev site in #1, #2, #3 and #20. A clean install from a sharing link by someone outside the squad is still to do (S4).
 
 ## 2026-11-12 — issue #3: one output per assignment (ADR 0007)
 
@@ -146,7 +153,6 @@
 ### Not built
 - Bitbucket merge check (ADR 0002 layer 3) and PR signals (merged, changes requested, reverted, build failed). Scoring already accepts these signal types.
 - Tenure Reviewer agent and promotion proposals (PRD "Should").
-- README with judge steps.
 
 ### Next
 1. Turn on the external MCP endpoint and call the three tools from Claude Code (demo step 3).

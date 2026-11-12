@@ -3,7 +3,7 @@ import ForgeReconciler, { Text, Stack, Inline, Button, SectionMessage, Spinner, 
 import { invoke } from '@forge/bridge';
 
 const APPEARANCE = { Probation: 'removed', Supervised: 'moved', Trusted: 'success' };
-const LABEL = { completed: 'Done', merged_clean: 'Merged clean', changes_requested: 'Sent back', reopened: 'Reopened', reverted: 'Reverted', build_failed: 'Broke build' };
+const LABEL = { completed: 'Done', merged_clean: 'Merged clean', changes_requested: 'Sent back', reopened: 'Reopened', taken_over: 'Taken over', reverted: 'Reverted', build_failed: 'Broke build' };
 
 const App = () => {
   const [state, setState] = useState(null);
