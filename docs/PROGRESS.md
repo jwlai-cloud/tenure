@@ -1,5 +1,14 @@
 # Tenure progress
 
+## 2026-11-12 — judge path for the Outcome Reviewer (part of #11)
+
+- README: the judge path now shows the reviewer.
+  - Step 4: taking work over from a gated agent starts a review that records nothing.
+  - Step 6: reopen with a comment, approve on the record card, see the read-back.
+  - New "What runs where" section: rules versus the agent, the approval rule and the cost per review.
+- Every new step matches a run checked on the dev site today: TNR-8 take-over, TNR-9 reopen with a comment, approved.
+- Not checked: the whole path on an empty site in under 5 minutes (#11, #12).
+
 ## 2026-11-12 — issue #24: first live eval of the Outcome Reviewer
 
 ### Done
