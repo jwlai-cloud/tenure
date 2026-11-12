@@ -92,11 +92,6 @@ const App = () => {
         )}
       </Stack>
 
-      <Stack space="space.050">
-        <Heading as="h4">Agent identity check</Heading>
-        <Text>Test agent account: {state?.testAgent ? <Code>{`${state.testAgent.accountId} accountType=${state.testAgent.accountType} appType=${state.testAgent.appType}`}</Code> : 'not found yet'}</Text>
-        <Text>Last assignee seen: {state?.lastAssignee ? <Code>{`${state.lastAssignee.issueKey} → ${state.lastAssignee.name} accountType=${state.lastAssignee.accountType} appType=${state.lastAssignee.appType}`}</Code> : 'none yet'}</Text>
-      </Stack>
     </Stack>
   );
 };
