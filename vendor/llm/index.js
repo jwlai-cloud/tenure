@@ -27,6 +27,38 @@ function withTimeout(promise, ms) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
+// On Forge a FAIL_IF_EXISTS clash is code KEY_CONFLICT, HTTP 409 (checked 2026-11-12).
+// Any KVS API error on a slot write counts as "taken", except 5xx and errors with no HTTP response
+// (network). A wrong guess then ends at "daily cap reached", never at a thrown error.
+export const isTaken = (e) => {
+  const status = e?.responseDetails?.status;
+  return typeof status === 'number' ? status < 500 : /EXIST|CONFLICT/i.test(String(e?.code ?? ''));
+};
+
+/**
+ * claimDailySlot(store, { cap }) -> true if this call may go ahead.
+ * One per-install budget shared by every model call (this wrapper and @codegeist/agent).
+ * Each call claims a numbered slot key with keyPolicy FAIL_IF_EXISTS, so concurrent calls
+ * can never pass the cap. The hint key only skips slots already taken.
+ */
+export async function claimDailySlot(store, { cap, now = () => new Date(), prefix = 'llm:cap' }) {
+  const day = now().toISOString().slice(0, 10);
+  const ttl = { value: 2, unit: 'DAYS' };
+  // ponytail: linear probe from the hint. Fine for caps in the hundreds; a burst of N callers costs O(N) probes.
+  for (let n = (await store.get(`${prefix}:${day}`)) ?? 0; n < cap; n++) {
+    try {
+      await store.set(`${prefix}:${day}:${n}`, 1, { keyPolicy: 'FAIL_IF_EXISTS', ttl });
+    } catch (e) {
+      if (isTaken(e)) continue;
+      throw e;
+    }
+    await store.set(`${prefix}:${day}`, n + 1, { ttl });
+    return true;
+  }
+  await store.set(`${prefix}:${day}`, cap, { ttl }); // repair a hint a slow caller set too low
+  return false;
+}
+
 /**
  * createLlm({ chat, store, dailyCap }) -> callJson(options)
  *
@@ -56,12 +88,8 @@ export function createLlm({ chat, store, dailyCap = 200, now = () => new Date() 
       }
     }
 
-    const capKey = `llm:cap:${now().toISOString().slice(0, 10)}`;
-    const used = (await store.get(capKey)) ?? 0;
-    if (used >= dailyCap) return { value: fallback(), source: 'fallback', reason: 'daily cap reached' };
-    // ponytail: read-then-write counter, can overshoot the cap under concurrent calls.
-    // Use a kvs transaction if the cap ever needs to be exact.
-    await store.set(capKey, used + 1);
+    const slot = await claimDailySlot(store, { cap: dailyCap, now }).catch((e) => e);
+    if (slot !== true) return { value: fallback(), source: 'fallback', reason: slot === false ? 'daily cap reached' : `storage error: ${slot?.message ?? slot}` };
 
     try {
       // No temperature/top_p: claude-sonnet-5 and claude-opus-5 reject them on Forge.

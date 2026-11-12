@@ -1,7 +1,9 @@
 // get_mission_brief, built from the work item and the ledger. Deterministic: no model call.
 // Decisions are left out on purpose (Decision Drift Guard owns them, shared ADR 0005).
+import { WEIGHTS } from './score.js';
+
 const CONSTRAINT = /\b(must|must not|do not|don't|never|only|without|no more than|at most|keep)\b/i;
-const BAD = new Set(['reverted', 'reopened', 'changes_requested', 'build_failed']);
+const BAD = new Set(Object.keys(WEIGHTS).filter((t) => WEIGHTS[t] < 0));
 
 export function missionBrief({ issue, text, workType, records }) {
   const lines = String(text ?? '')

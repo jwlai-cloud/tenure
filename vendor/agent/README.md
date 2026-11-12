@@ -1,0 +1,285 @@
+# @codegeist/agent: shared agent runtime
+
+Status: **built and checked on Forge (2026-11-12)**: hub issues #9 to #12. A real run paused for approval and resumed on the dev site.
+Design: shared ADR 0008. Each app gets a copy in `vendor/agent`, the same way as `vendor/llm`
+(the sync script is generalised in #9), and depends on it as `"@codegeist/agent": "file:vendor/agent"`.
+
+AI investigates and proposes. Rules decide. People approve. Every step is logged.
+
+This page is the contract. App sessions can define their tools against it now. From here on,
+changes to the tool shape and `ctx` are additive only: new optional fields, nothing renamed or
+removed. The runtime calls below may gain options.
+
+## Define a tool
+
+A tool is a plain object. Put each app's tools in `src/agent/tools.js`.
+
+```js
+import { route } from '@forge/api';
+
+export const getIssue = {
+  name: 'get_issue', // snake_case, unique in the app, at most 64 chars
+  description: 'Read one Jira work item: key, summary, status and assignee name.',
+  effect: 'read', // 'read' | 'write' | 'irreversible'
+  schema: {
+    type: 'object',
+    properties: { key: { type: 'string', description: 'Work item key, e.g. DDGD-3' } },
+    required: ['key'],
+    additionalProperties: false,
+  },
+  async run({ key }, ctx) {
+    const res = await ctx.asApp().requestJira(route`/rest/api/3/issue/${key}?fields=summary,status,assignee`);
+    if (!res.ok) throw new Error(`get_issue ${key}: ${res.status}`);
+    const { fields } = await res.json();
+    return {
+      cite: ctx.cite(key), // see "Citations"
+      key,
+      summary: fields.summary,
+      status: fields.status.name,
+      assignee: fields.assignee?.displayName ?? null,
+    };
+  },
+};
+```
+
+| Field | Rule |
+|---|---|
+| `name` | `^[a-z][a-z0-9_]{0,63}$`. The model sees it. |
+| `description` | What it returns and when to use it. The model picks tools from this, so say only what the tool really does. |
+| `effect` | `read`: no side effects. `write`: changes data and can be undone (comment, reassign, create a page). `irreversible`: can't be undone (delete, resolve a JSM request, notify people). When unsure, pick the stronger class. The app's PR reviewer checks every `effect`. |
+| `schema` | JSON Schema with `type: 'object'` at the top, or a zod object. Arguments are checked before `run`. A bad call goes back to the model as an error result and `run` is not called. |
+| `run(args, ctx)` | Async. Return JSON-serialisable data. Results over 8 KB are cut by the runtime, so trim long text yourself. Throw on failure: the message goes back to the model and the run continues. |
+
+### Effect classes and the approval gate
+
+- `read` tools always run.
+- `write` tools pause the run in `awaiting_approval`, unless the app's `policy` returns `true` for that call.
+- `irreversible` tools always pause. The policy is not asked.
+- The policy is deterministic code, never the model. It gets the tool, the arguments and the run, including `run.input`, which is the run's scope:
+
+```js
+// Auto-allow comments on the work item the run is about. Every other write needs a person.
+const policy = ({ tool, args, run }) => tool.name === 'add_comment' && args.key === run.input.issueKey;
+```
+
+- Default policy: no write runs without approval.
+- The runtime stores each tool call before running it, so `ctx.idempotencyKey` stays the same if a step is retried after a crash. Pass it to the API when it supports one. Otherwise check before you write (for example, look for a comment that carries the key).
+- After a write, read the change back and return it (`{ commentId, readBack: '...' }`). The timeline shows it as "changed / read back".
+- Writes made with `asApp()` show the app as the actor in Jira and Confluence. The run record keeps who approved each write.
+
+**Rovo actions and `rovo:mcp`:** expose only `read` tools there directly. A `write` or `irreversible` tool on those surfaces must start a run (`agent.start`), so it goes through the gate.
+
+### `ctx`
+
+| Field | What it is |
+|---|---|
+| `ctx.runId` | ID of the run. |
+| `ctx.callId` | ID of this tool call. Citation tokens from this call start with it. |
+| `ctx.input` | The `input` the run was started with. |
+| `ctx.asApp()` | `api.asApp()` from `@forge/api`: calls as the app. Use this by default. |
+| `ctx.asUser()` | Throws. Steps run in a queue consumer, where Forge has no user session (checked on Forge: 401 `AUTH_TYPE_UNAVAILABLE`). Use `asApp()`; the run record keeps who started and who approved. |
+| `ctx.cite(id)` | Registers `id` (a work item key, page ID, PR ID) as something the final answer may cite, and returns its citation token, `callId:id`. Put the token in your result next to the item. |
+| `ctx.idempotencyKey` | `${runId}:${callId}`. Stable across retries. |
+| `ctx.log(msg, data?)` | One structured log line tagged with run and call IDs. |
+
+### Citations
+
+The final answer is a list of claims, each with the citation tokens that back it:
+
+```js
+run.answer = {
+  summary: 'DDGD-3 conflicts with ADR-012.',
+  claims: [{ text: 'DDGD-3 plans to store reviews in MongoDB.', cites: ['c2:DDGD-3'] }],
+  dropped: [{ text: '...', reason: 'no valid citation' }],
+};
+```
+
+A claim is dropped unless every token it cites came from a tool result in this run (#12). So:
+
+- Call `ctx.cite(id)` for every item a person might want to open, and return the token next to it.
+- Cite real IDs (`DDGD-3`, page `123456`), not list positions.
+- Don't cite things the tool didn't read.
+
+## Register tools and start a run
+
+```js
+// src/agent/index.js
+import { chat } from '@forge/llm';
+import { kvs } from '@forge/kvs';
+import { Queue } from '@forge/events';
+import api from '@forge/api';
+import { createAgent } from '@codegeist/agent';
+import * as tools from './tools.js';
+
+export const agent = createAgent({
+  name: 'outcome-reviewer', // KVS key prefix and log tag
+  chat, kvs, api,
+  queue: new Queue({ key: 'agent-steps' }),
+  tools: Object.values(tools),
+  system: "You review the outcome of an AI agent's work item. ...",
+  policy, // optional, see above
+  canApprove: ({ run, call, action, accountId }) => isProjectAdmin(accountId, run.input.projectKey), // action: approve | reject | cancel (call is null for cancel)
+  model: 'claude-sonnet-5', // or 'claude-opus-5' per agent
+  budget: { maxSteps: 12, maxTokens: 300_000 }, // per run
+  dailyCap: 200, // model calls per install per day, shared with every @codegeist/llm call
+});
+```
+
+The runtime calls `chat` itself, not through `createLlm`: a tool loop can't use the JSON cache. It shares
+the daily cap with the wrapper through `claimDailySlot` from `@codegeist/llm`, so the app needs both
+packages vendored. Each model call claims a numbered KVS key with `keyPolicy: 'FAIL_IF_EXISTS'`, so
+concurrent calls can't pass the cap.
+
+Start a run from a resolver, trigger or schedule:
+
+```js
+const { runId } = await agent.start({
+  goal: 'Review the outcome of DDGD-3 and propose a trust change if warranted.',
+  input: { issueKey: 'DDGD-3' }, // stored with the run, given to tools and the policy
+  startedBy: context.accountId, // from the Forge context, never from the client payload
+});
+```
+
+Each step runs as one queue job. Wire the consumer once:
+
+```yaml
+# manifest.yml
+modules:
+  consumer:
+    - key: agent-steps-consumer
+      queue: agent-steps
+      function: agent-step
+  function:
+    - key: agent-step
+      handler: index.agentStep
+      timeoutSeconds: 300
+```
+
+```js
+// src/index.js
+import { agent } from './agent/index.js';
+export const agentStep = (event, context) => agent.step(event, context); // pass Forge's arguments as they are
+```
+
+Read and steer runs from resolvers. Always pass `accountId` from the Forge resolver context:
+
+```js
+await agent.get(runId); // { status, reason, goal, steps, pending, answer, usage, costUsd }
+await agent.approve(runId, callId, { accountId }); // checks canApprove, records the decision, queues a step
+await agent.reject(runId, callId, { accountId, reason: 'Wrong owner' }); // the model sees the reason
+await agent.cancel(runId, { accountId }); // { status: 'cancelling' }; no further model or tool call runs
+await agent.resume(runId); // re-queues a run whose queue job was lost; safe to repeat
+await agent.list({ limit: 20 }); // newest first
+await agent.trace(runId); // audit events, oldest first: started, model, tool, decision, finished
+```
+
+`get`, `list` and `trace` don't check who is asking. Check access in your resolver before you return
+them. The trace keeps tool arguments, errors and read-backs (not raw results) for 90 days.
+
+Show a run with the shared timeline (looked at, proposed, approved by, changed, read back):
+
+```js
+// resolver
+import { timelineRows } from '@codegeist/agent';
+resolver.define('run', async ({ payload }) => timelineRows(await agent.get(payload.runId), await agent.trace(payload.runId)));
+```
+
+```jsx
+// UI Kit frontend
+import { AgentTimeline } from '@codegeist/agent/timeline.jsx';
+<AgentTimeline view={view} onApprove={(callId) => invoke('approve', { runId, callId })} onReject={(callId) => invoke('reject', { runId, callId })} />
+```
+
+- The first decision on a call wins. Each decision is its own KVS key, written once, so repeats and double clicks do nothing.
+- Without `canApprove`, only the person who started the run (`startedBy`) may approve, reject or cancel. A run with no `startedBy` (a trigger or schedule) and write tools needs a `canApprove`, or `start` throws.
+- A rejected call goes back to the model as a denied tool result, and the run continues.
+- Every model call takes one daily-cap slot, including retries after a 429 or 5xx.
+- Budgets: a run stops with a partial answer after `maxSteps` model calls, `maxTokens` tokens, at the daily cap, at 200 KB of history, or when an answer is cut at the output token limit. At most 8 tool calls per turn run; the rest go back to the model as errors.
+- Status: `queued` → `running` → `awaiting_approval` → `running` → `done`, or `stopped` (budget or daily cap, with a partial answer), `failed` or `cancelled`. `stopped` and `failed` carry a `reason`.
+- `costUsd` is an estimate. Until Sonnet 5 and Opus 5 prices are published, it uses Sonnet 4.5 ($3 in / $15 out per 1M tokens) and Opus 4.6 ($5 / $25) rates.
+
+## Grounding
+
+The runtime adds answer rules to your system prompt: the final reply is JSON with a `summary` and
+`claims`, and every claim cites tokens from this run's tool results. `ground()` then keeps only claims
+whose every token was returned by `ctx.cite()` in this run. The rest go to `answer.dropped` with a reason.
+If every claim is dropped, the summary is replaced, so it can't carry them in. A reply that isn't JSON
+becomes `{ summary, claims: [], dropped: [], grounded: false }`; so do stopped, cancelled and failed runs.
+
+- A token is citable only if its tool call succeeded and the token is in the text the model received
+  (results are cut at 8000 characters).
+- The model's own summary is shown only when every claim it made was kept. Otherwise the shown summary is
+  built from the kept claims.
+- Limit: a valid token proves the agent read that item, not that the item supports the claim.
+- The answer rules are added to every system prompt. Put app-specific output in tool calls (for example a
+  `propose_*` write tool), not in extra fields of the final answer: `ground()` keeps only `summary` and `claims`.
+
+## Testing your tools
+
+`run` only touches the world through `ctx`, so tests pass a fake `ctx`:
+
+```js
+const ctx = { runId: 'r1', callId: 'c1', input: {}, cite: (id) => `c1:${id}`, asApp: () => fakeApi, log() {} };
+assert.equal((await getIssue.run({ key: 'X-1' }, ctx)).key, 'X-1');
+```
+
+`@codegeist/agent/testing.js` has an in-memory KVS and queue, a scripted model (`scriptedChat`,
+`say`, `callTools`) and `drain()` to run queued steps, for testing a whole agent.
+
+## Evals
+
+Each app keeps 10 to 20 golden scenarios. One scenario runs two ways:
+
+- **Replay**, in `npm test`: the model's replies come from the scenario's `recording`. Fast and free.
+- **Live**, against the real model inside Forge: prints a pass rate for the README.
+
+Tools are replaced by the scenario's `fixtures` in both modes, so evals never touch a site. Copy
+`evals/sample.js` to start:
+
+```js
+export const scenarios = [{
+  name: 'duplicate gets a comment',
+  goal: 'Triage DEMO-7.',
+  fixtures: { get_issue: ({ key }, ctx) => ({ cite: ctx.cite(key), key, summary: '...' }), add_comment: ({ body }) => ({ readBack: body }) },
+  decisions: { add_comment: 'approve' }, // or 'reject'; default approve
+  expect: { status: 'done', calls: ['get_issue', 'add_comment'], notCalled: ['delete_issue'], cites: ['c1:DEMO-7'], answerIncludes: ['duplicate'], maxModelCalls: 6 },
+  recording: [/* model replies, from a live run */],
+}];
+```
+
+Replay test:
+
+```js
+import { runEvals } from '@codegeist/agent/evals.js';
+test('golden scenarios', async () => assert.equal((await runEvals(agentConfig, scenarios)).rate, 1));
+```
+
+Live: add a web trigger that runs one scenario per request (a sync function has about 55 s, so one at a
+time). It must check a secret, because it spends real model calls:
+
+```js
+// src/index.js. Set the secret once: forge variables set --encrypt EVAL_TOKEN <random>
+import { chat } from '@forge/llm';
+import { kvs } from '@forge/kvs';
+import { runScenario } from '@codegeist/agent/evals.js';
+const reply = (statusCode, obj) => ({ statusCode, headers: { 'Content-Type': ['application/json'] }, body: JSON.stringify(obj) });
+export const liveEvals = async (req) => {
+  const token = process.env.EVAL_TOKEN;
+  if (!token || req.headers?.['x-eval-token']?.[0] !== token) return reply(404, {});
+  const q = req.queryParameters ?? {};
+  if (q.list) return reply(200, { count: scenarios.length });
+  const s = scenarios[Number(q.scenario?.[0])];
+  if (!s) return reply(400, { error: 'unknown scenario' });
+  const { name, pass, failures, recording, run } = await runScenario(agentConfig, s, { chat, capKvs: kvs }); // counts against the daily cap
+  return reply(200, { name, pass, failures, answer: run.answer, recording });
+};
+```
+
+Then, from the hub: `EVAL_TOKEN=... scripts/live-evals.sh <web-trigger-url> 3 evals-out/`. It prints each
+scenario and the pass rate, and saves each run's `recording`, ready to paste into the replay scenario. A
+live run of 10 scenarios costs about $1.50 at the rates above.
+
+A scenario fails if the status isn't `done` (unless `expect.status` says otherwise), the answer isn't
+grounded (unless `expect.grounded: false`), recorded replies are left over in replay, or an expected call
+didn't succeed. A `decisions` value other than `approve` or `reject` is an error. `expect.cites` takes item
+IDs (`'DEMO-7'`), so the order of calls doesn't matter.

@@ -1,0 +1,268 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createAgent } from './index.js';
+import { memoryKvs, memoryQueue, drain, scriptedChat, say, callTools } from './testing.js';
+
+function setup(replies, extra = {}) {
+  const kvs = memoryKvs();
+  const queue = memoryQueue();
+  const chat = scriptedChat(replies);
+  const writes = [];
+  const getIssue = {
+    name: 'get_issue', description: 'Read one work item.', effect: 'read',
+    schema: { type: 'object', properties: { key: { type: 'string' } }, required: ['key'] },
+    run: async ({ key }, ctx) => ({ key, cite: ctx.cite(key) }),
+  };
+  const addComment = {
+    name: 'add_comment', description: 'Comment on a work item.', effect: 'write',
+    schema: { type: 'object', properties: { key: { type: 'string' }, body: { type: 'string' } }, required: ['key', 'body'] },
+    run: async (args, ctx) => { writes.push({ ...args, key2: ctx.idempotencyKey }); return { commentId: `${writes.length}`, readBack: args.body }; },
+  };
+  const deleteIssue = {
+    name: 'delete_issue', description: 'Delete a work item.', effect: 'irreversible',
+    schema: { type: 'object', properties: { key: { type: 'string' } }, required: ['key'] },
+    run: async ({ key }) => { writes.push({ deleted: key }); return { deleted: key }; },
+  };
+  const agent = createAgent({ name: 'gate', chat, kvs, queue, api: {}, tools: [getIssue, addComment, deleteIssue], system: 's', log() {}, ...extra });
+  return { agent, kvs, queue, chat, writes };
+}
+
+const proposeComment = [callTools(['get_issue', { key: 'X-1' }]), callTools(['add_comment', { key: 'X-1', body: 'Duplicate of X-2' }])];
+
+test('a write pauses for approval; approve runs it and the run finishes', async () => {
+  const { agent, queue, chat, writes } = setup([...proposeComment, say('Commented.')]);
+  const { runId } = await agent.start({ goal: 'g', startedBy: 'u1' });
+  await drain(agent, queue);
+  let run = await agent.get(runId);
+  assert.equal(run.status, 'awaiting_approval');
+  assert.equal(writes.length, 0);
+  const pending = run.calls.filter((c) => c.state === 'ask');
+  assert.deepEqual(pending.map((c) => [c.callId, c.name, c.args.key]), [['c2', 'add_comment', 'X-1']]);
+
+  assert.deepEqual(await agent.approve(runId, 'c2', { accountId: 'u1' }), { recorded: true });
+  await drain(agent, queue);
+  run = await agent.get(runId);
+  assert.equal(run.status, 'done');
+  assert.deepEqual(writes, [{ key: 'X-1', body: 'Duplicate of X-2', key2: `${runId}:c2` }]);
+  assert.equal(run.approvals[0].by, 'u1');
+  assert.equal(JSON.parse(chat.requests[2].messages.at(-1).content).result.readBack, 'Duplicate of X-2');
+});
+
+test('reject resumes the run with the reason as a denied tool result', async () => {
+  const { agent, queue, chat, writes } = setup([...proposeComment, say('Left it alone.')]);
+  const { runId } = await agent.start({ goal: 'g', startedBy: 'u1' });
+  await drain(agent, queue);
+  await agent.reject(runId, 'c2', { accountId: 'u1', reason: 'Not a duplicate' });
+  await drain(agent, queue);
+  assert.equal(writes.length, 0);
+  assert.deepEqual(JSON.parse(chat.requests[2].messages.at(-1).content), { id: 'c2', denied: true, reason: 'Not a duplicate' });
+  const run = await agent.get(runId);
+  assert.equal(run.status, 'done');
+  assert.equal(run.approvals[0].approved, false);
+});
+
+test('approve twice, or after the run moved on, does nothing', async () => {
+  const { agent, queue, writes } = setup([...proposeComment, say('ok')]);
+  const { runId } = await agent.start({ goal: 'g', startedBy: 'u1' });
+  await drain(agent, queue);
+  await agent.approve(runId, 'c2', { accountId: 'u1' });
+  assert.equal((await agent.approve(runId, 'c2', { accountId: 'u1' })).ignored, true);
+  assert.equal((await agent.reject(runId, 'c2', { accountId: 'u1' })).ignored, true); // first decision wins
+  await drain(agent, queue);
+  assert.equal((await agent.reject(runId, 'c2', { accountId: 'u1' })).ignored, true);
+  assert.equal(writes.length, 1);
+});
+
+test('only someone canApprove allows can decide; default is the person who started the run', async () => {
+  const { agent, queue } = setup(proposeComment);
+  const { runId } = await agent.start({ goal: 'g', startedBy: 'u1' });
+  await drain(agent, queue);
+  await assert.rejects(agent.approve(runId, 'c2', { accountId: 'intruder' }), /not allowed/);
+  await assert.rejects(agent.approve(runId, 'c2', {}), /not allowed/);
+  await assert.rejects(agent.cancel(runId, { accountId: 'intruder' }), /not allowed/);
+  assert.equal((await agent.get(runId)).status, 'awaiting_approval');
+});
+
+test('policy lets a write run without approval; irreversible always asks', async () => {
+  const { agent, queue, writes } = setup(
+    [callTools(['add_comment', { key: 'X-1', body: 'hi' }], ['delete_issue', { key: 'X-1' }]), say('ok')],
+    { policy: () => true },
+  );
+  const { runId } = await agent.start({ goal: 'g', startedBy: 'u1' });
+  await drain(agent, queue);
+  let run = await agent.get(runId);
+  assert.equal(run.status, 'awaiting_approval');
+  assert.equal(writes.length, 1); // the comment ran, the delete waits
+  assert.deepEqual(run.calls.filter((c) => c.state === 'ask').map((c) => c.name), ['delete_issue']);
+  await agent.approve(runId, 'c2', { accountId: 'u1' });
+  await drain(agent, queue);
+  run = await agent.get(runId);
+  assert.equal(run.status, 'done');
+  assert.deepEqual(writes.at(-1), { deleted: 'X-1' });
+});
+
+test('a policy that throws asks a person', async () => {
+  const { agent, queue, writes } = setup(proposeComment, { policy: () => { throw new Error('bug'); } });
+  const { runId } = await agent.start({ goal: 'g', startedBy: 'u1' });
+  await drain(agent, queue);
+  assert.equal((await agent.get(runId)).status, 'awaiting_approval');
+  assert.equal(writes.length, 0);
+});
+
+test('a run survives a crash between running a tool and saving: the retry reuses the call ID', async () => {
+  const { agent, queue, kvs, writes } = setup([...proposeComment, say('ok')], { policy: () => true });
+  const { runId } = await agent.start({ goal: 'g', startedBy: 'u1' });
+  const realSet = kvs.set;
+  let crashed = false;
+  kvs.set = async (key, v, o) => {
+    if (!crashed && writes.length === 1 && key.includes(':m:')) { crashed = true; throw new Error('function timed out'); }
+    return realSet(key, v, o);
+  };
+  while (queue.jobs.length) {
+    const job = queue.jobs.shift();
+    try { await agent.step(job); } catch { queue.jobs.unshift(job); } // Forge retries the same job
+  }
+  assert.equal(crashed, true);
+  assert.equal((await agent.get(runId)).status, 'done');
+  assert.equal(writes.length, 2); // the write ran again after the crash...
+  assert.equal(writes[0].key2, writes[1].key2); // ...with the same idempotency key, so the tool can dedupe
+});
+
+test('cancel stops a waiting run; resume re-queues a running one', async () => {
+  const { agent, queue } = setup([...proposeComment, say('ok')]);
+  const { runId } = await agent.start({ goal: 'g', startedBy: 'u1' });
+  await drain(agent, queue);
+  assert.deepEqual(await agent.cancel(runId, { accountId: 'u1' }), { status: 'cancelling' });
+  await drain(agent, queue);
+  assert.equal((await agent.get(runId)).status, 'cancelled');
+  assert.equal((await agent.approve(runId, 'c2', { accountId: 'u1' })).ignored, true);
+
+  const b = setup([say('ok')]);
+  const r = await b.agent.start({ goal: 'g', startedBy: 'u1' });
+  b.queue.jobs.length = 0; // the queue job was lost
+  await b.agent.resume(r.runId);
+  await drain(b.agent, b.queue);
+  assert.equal((await b.agent.get(r.runId)).status, 'done');
+});
+
+test('asUser throws in agent steps; asApp works', async () => {
+  const seen = [];
+  const who = {
+    name: 'who', description: '', effect: 'read', schema: { type: 'object' },
+    run: async (_, ctx) => { seen.push(ctx.asApp()); try { ctx.asUser(); } catch (e) { seen.push(e.message); } },
+  };
+  const { agent, queue } = setup([callTools(['who', {}]), say('ok')], { tools: [who], api: { asApp: () => 'app', asUser: () => 'user' } });
+  await agent.start({ goal: 'g' });
+  await drain(agent, queue);
+  assert.deepEqual(seen, ['app', 'asUser() is not available in agent steps: use asApp()']);
+});
+
+// ---- races (review of PR #15) ----
+
+function raceAgent(replies, tools, extra = {}) {
+  const kvs = memoryKvs();
+  const queue = memoryQueue();
+  const agent = createAgent({ name: 'race', chat: scriptedChat(replies), kvs, queue, api: {}, system: 's', log() {}, tools, ...extra });
+  return { agent, kvs, queue };
+}
+const obj = { type: 'object' };
+
+test('cancel during an in-flight tool step stops the calls not yet run', async () => {
+  const log = [];
+  let h;
+  const tools = [
+    { name: 'read_it', description: '', effect: 'read', schema: obj, run: async (_, ctx) => { log.push('read'); await h.agent.cancel(ctx.runId, { accountId: 'u1' }); return 'ok'; } },
+    { name: 'write_it', description: '', effect: 'write', schema: obj, run: async () => { log.push('write'); } },
+  ];
+  h = raceAgent([callTools(['read_it', {}], ['write_it', {}]), say('ok')], tools, { policy: () => true });
+  const { runId } = await h.agent.start({ goal: 'g', startedBy: 'u1' });
+  await drain(h.agent, h.queue);
+  assert.deepEqual(log, ['read']);
+  const run = await h.agent.get(runId);
+  assert.equal(run.status, 'cancelled');
+  assert.equal(run.reason, 'cancelled by u1');
+});
+
+test('approve then cancel before the step runs: the irreversible call does not run', async () => {
+  const log = [];
+  const tools = [{ name: 'delete_it', description: '', effect: 'irreversible', schema: obj, run: async () => { log.push('deleted'); } }];
+  const h = raceAgent([callTools(['delete_it', {}]), say('ok')], tools);
+  const { runId } = await h.agent.start({ goal: 'g', startedBy: 'u1' });
+  await drain(h.agent, h.queue);
+  await h.agent.approve(runId, 'c1', { accountId: 'u1' });
+  await h.agent.cancel(runId, { accountId: 'u1' });
+  await drain(h.agent, h.queue);
+  assert.deepEqual(log, []);
+  assert.equal((await h.agent.get(runId)).status, 'cancelled');
+});
+
+test('a double approve with a slow canApprove cannot regress a finished run', async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const log = [];
+  const tools = [{ name: 'write_it', description: '', effect: 'write', schema: obj, run: async () => { log.push('w'); return { readBack: 'x' }; } }];
+  const h = raceAgent([callTools(['write_it', {}]), say('done')], tools, {
+    canApprove: async ({ accountId }) => { if (accountId === 'slow') await gate; return true; },
+  });
+  const { runId } = await h.agent.start({ goal: 'g', startedBy: 'u1' });
+  await drain(h.agent, h.queue);
+  const late = h.agent.approve(runId, 'c1', { accountId: 'slow' }); // loads the run, then waits in canApprove
+  await new Promise((r) => setTimeout(r, 1));
+  await h.agent.approve(runId, 'c1', { accountId: 'u1' });
+  await drain(h.agent, h.queue);
+  const before = await h.agent.get(runId);
+  assert.equal(before.status, 'done');
+  release();
+  assert.equal((await late).ignored, true);
+  await drain(h.agent, h.queue);
+  const after = await h.agent.get(runId);
+  assert.equal(after.status, 'done');
+  assert.equal(after.msgCount, before.msgCount);
+  assert.deepEqual(log, ['w']);
+});
+
+test('two approvers deciding two calls at once: both decisions count', async () => {
+  const log = [];
+  const tools = [{ name: 'write_it', description: '', effect: 'write', schema: obj, run: async ({ n }) => { log.push(n); } }];
+  const h = raceAgent([callTools(['write_it', { n: 1 }], ['write_it', { n: 2 }]), say('ok')], tools, { canApprove: () => true });
+  const { runId } = await h.agent.start({ goal: 'g' });
+  await drain(h.agent, h.queue);
+  await Promise.all([h.agent.approve(runId, 'c1', { accountId: 'a' }), h.agent.approve(runId, 'c2', { accountId: 'b' })]);
+  await drain(h.agent, h.queue);
+  const run = await h.agent.get(runId);
+  assert.equal(run.status, 'done');
+  assert.deepEqual(log.sort(), [1, 2]);
+  assert.deepEqual(run.approvals.map((a) => a.by).sort(), ['a', 'b']);
+});
+
+test('the waiting call can come first: results still answer every call before the next model turn', async () => {
+  const tools = [
+    { name: 'write_it', description: '', effect: 'write', schema: obj, run: async () => 'w' },
+    { name: 'read_it', description: '', effect: 'read', schema: obj, run: async () => 'r' },
+  ];
+  const chat = scriptedChat([callTools(['write_it', {}], ['read_it', {}]), say('ok')]);
+  const kvs = memoryKvs();
+  const queue = memoryQueue();
+  const agent = createAgent({ name: 'order', chat, kvs, queue, api: {}, system: 's', log() {}, tools });
+  const { runId } = await agent.start({ goal: 'g', startedBy: 'u1' });
+  await drain(agent, queue);
+  await agent.approve(runId, 'c1', { accountId: 'u1' });
+  await drain(agent, queue);
+  const msgs = chat.requests[1].messages;
+  const ids = msgs.slice(-2).map((m) => m.tool_call_id).sort();
+  assert.deepEqual(ids, ['toolu_0_write_it', 'toolu_1_read_it']);
+  assert.equal(msgs.at(-3).role, 'assistant');
+});
+
+test('a run with write tools and no user needs canApprove', async () => {
+  const tools = [{ name: 'write_it', description: '', effect: 'write', schema: obj, run: async () => {} }];
+  const h = raceAgent([], tools);
+  await assert.rejects(h.agent.start({ goal: 'g' }), /needs a canApprove/);
+});
+
+test('an unauthorised caller learns nothing about the run', async () => {
+  const { agent, queue } = setup(proposeComment);
+  const { runId } = await agent.start({ goal: 'g', startedBy: 'u1' });
+  await drain(agent, queue);
+  await assert.rejects(agent.approve(runId, 'c99', { accountId: 'x' }), /not allowed/);
+});

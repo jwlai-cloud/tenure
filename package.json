@@ -4,9 +4,10 @@
   "private": true,
   "main": "src/index.js",
   "scripts": {
-    "test": "node --test \"src/**/*.test.js\""
+    "test": "node --test \"src/**/*.test.js\" \"evals/**/*.test.js\""
   },
   "dependencies": {
+    "@codegeist/agent": "file:./vendor/agent",
     "@codegeist/llm": "file:./vendor/llm",
     "@forge/api": "^8.5.0",
     "@forge/bridge": "^7.3.0",
