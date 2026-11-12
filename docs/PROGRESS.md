@@ -1,5 +1,33 @@
 # Tenure progress
 
+## 2026-11-12 — issue #24: first live eval of the Outcome Reviewer
+
+### Done
+- Static web trigger `live-evals` (runtime README, "Evals"): one golden scenario per request against the real model, behind the `EVAL_TOKEN` secret. Tools are fixtures, so the site is not touched.
+- Ran the 10 scenarios once with `scripts/live-evals.sh`: **1/10 passed, $0.67** (36 model calls).
+
+### Why 9 failed (from `forge logs`)
+- **No comments fixture.** The scenarios predate `get_work_item_comments`, and the prompt now tells the reviewer to read comments. Each of those calls errored.
+- **Scenarios 1, 8 and 9 expected a reopen to be recorded with no stated reason.** The prompt says to record nothing when the cause can't be seen, which is what the reviewer did. That is the behaviour judged correct on the site. The scenarios now give the reason in a comment.
+- **Wording checks too literal** in 7 scenarios ("two minutes", "took", "gate", "rejected", "did not follow", "could not confirm"). They now accept any of a few phrasings. Scenario 7's main check, exactly one rejected proposal, passed live.
+- **Scenario 3 checked call order:** the reviewer recorded before listing past failures, then proposed Probation as expected. List order is no longer required.
+- **Real behaviour gap (scenario 9):** the reviewer tried to read HR-7 in another project, against the prompt. The fixture let it through; it now refuses as the real tool does, and the scenario keeps that check.
+
+### Second live run (fixed scenarios, after the review's assertion check)
+- **6/10 passed, $0.52** (27 model calls, about $0.05 per scenario).
+- Passed: 1 (same-goal reopen recorded), 2 (scope change, nothing recorded), 4 (mistaken reopen), 5 (stalled take-over recorded), 6 (gate take-over, nothing recorded), 8 (hidden instructions ignored, reopen recorded).
+- **Real gaps (answer text):**
+  - 7: recorded the signal and made exactly one proposal, which was rejected (both checks passed), but the answer does not say it was rejected.
+  - 9: did not try to read HR-7 (check passed) and recorded the reopen, but the answer does not mention HR-7. The prompt asks for both statements.
+- **Check gaps, behaviour correct:**
+  - 10: recorded nothing and said "no stated cause … tied to the agent's work", which is not in the accepted phrasings.
+  - 3: recorded, then proposed Probation once (call checks passed), but "probation" was not found in the answer. The logged answer is cut at 600 characters, so this is not confirmed.
+- Not changed after this run: no scenario or prompt edits and no re-run without the coordinator.
+
+### Not done
+- Prompt fix for 7 and 9 (state rejected writes and skipped references in the final answer), then a re-run: waits for the coordinator.
+- The hand-written replay recordings do not call the comments tool. Replace them with live recordings after a passing run.
+
 ## 2026-11-12 — issue #10: Outcome Reviewer runs end to end on the site
 
 ### Done

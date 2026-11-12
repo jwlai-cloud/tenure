@@ -123,7 +123,18 @@ modules:
     - key: agent-steps-consumer
       queue: agent-steps
       function: agent-step
+  webtrigger:
+    - key: live-evals
+      function: run-live-eval
+      response:
+        type: static
+        outputs:
+          - { key: pass, statusCode: 200, contentType: application/json, body: '{"pass":true}' }
+          - { key: fail, statusCode: 200, contentType: application/json, body: '{"pass":false}' }
+          - { key: end, statusCode: 404, contentType: application/json, body: '{"end":true}' }
   function:
+    - key: run-live-eval
+      handler: live-evals.liveEvals
     - key: agent-step
       handler: index.agentStep
       timeoutSeconds: 300
