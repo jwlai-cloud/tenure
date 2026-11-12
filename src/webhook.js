@@ -2,13 +2,13 @@
 // Inbound only: Bitbucket posts signed events to a static web trigger; nothing calls out of Atlassian.
 import { webTrigger } from '@forge/api';
 import { kvs } from '@forge/kvs';
-import { Queue } from '@forge/events';
+import { Queue, InvocationError, InvocationErrorCode } from '@forge/events';
 import { randomBytes } from 'node:crypto';
 import { asApp, asUser, route, jira } from './atlassian.js';
 import { addSignal } from './store.js';
 import { getIssueWithAgent } from './tenure.js';
 import { workTypeOf } from './lib/score.js';
-import { verifyDelivery, header, sha, isRepoName, claimedRepo, consistent, EVENTS, slim, issueKeyOf, revertedPr, signalFor } from './lib/bitbucket.js';
+import { verifyDelivery, header, sha, isRepoName, claimedRepo, consistent, EVENTS, slim, issueKeyOf, revertedPr, revertsMerge, signalFor } from './lib/bitbucket.js';
 
 export const HOOK_KEY = 'tenure-bitbucket-hook';
 const queue = new Queue({ key: 'tenure-jobs' });
@@ -38,13 +38,20 @@ export async function onBitbucket(request) {
     // Field names only, so the first real delivery confirms the fields we rely on.
     console.log(`bitbucket ${eventKey} fields=${Object.keys(payload).join(',')} pr=${Object.keys(payload.pullrequest ?? {}).join(',')}`);
     if (!EVENTS.includes(eventKey) || !consistent(eventKey, payload)) return reply('ignored');
-    // The same signed delivery is handled once.
+    // The same signed delivery is handled once. The body is hashed without a trailing newline, since
+    // the signature accepts both forms. Signals also carry IDs, so a replay after the TTL adds nothing.
+    const seen = `bbd:${sha(`${eventKey}\n${request.body.replace(/\n$/, '')}`)}`;
     try {
-      await kvs.set(`bbd:${sha(`${eventKey}\n${request.body}`)}`, 1, { keyPolicy: 'FAIL_IF_EXISTS', ttl: { value: 30, unit: 'DAYS' } });
+      await kvs.set(seen, 1, { keyPolicy: 'FAIL_IF_EXISTS', ttl: { value: 30, unit: 'DAYS' } });
     } catch {
       return reply('ignored');
     }
-    await queue.push({ body: { type: 'bitbucket', eventKey, data: slim(eventKey, payload), receivedAt: new Date().toISOString() }, ...serial });
+    try {
+      await queue.push({ body: { type: 'bitbucket', eventKey, data: slim(eventKey, payload), receivedAt: new Date().toISOString() }, ...serial });
+    } catch (e) {
+      await kvs.delete(seen).catch(() => {}); // Bitbucket retries a 500; let that retry through
+      throw e;
+    }
     return reply('queued');
   } catch (e) {
     console.error(`bitbucket webhook failed: ${e.message}`);
@@ -59,18 +66,24 @@ export async function onBitbucket(request) {
 async function prRecord(repo, pr) {
   const key = prKey(repo, pr.id);
   const stored = await kvs.get(key);
-  if (stored) return { key, rec: stored };
+  if (stored?.agentId) return { key, rec: stored };
   const setup = await kvs.get(repoKey(repo));
   const issueKey = issueKeyOf({ source: { branch: { name: pr.branch } }, title: pr.title });
   if (!issueKey || !(setup?.projectKeys ?? []).includes(issueKey.split('-')[0])) return { key, rec: null };
-  const issue = await getIssueWithAgent(asApp(), issueKey).catch(() => null);
+  const issue = await getIssueWithAgent(asApp(), issueKey); // throws on a Jira error, so the job retries
+  if (!issue.assignee?.isAgent) return { key, rec: null }; // not an AI agent's work: nothing stored, checked again next event
+  // ponytail: credited to the work item's AI assignee, not checked against the PR author, because
+  // Bitbucket shows a person as the author of an agent-opened PR. Stated in ADR 0011.
   const rec = {
     id: pr.id,
     issueKey,
     url: pr.url,
-    agentId: issue?.assignee?.isAgent ? issue.assignee.accountId : null,
-    agentName: issue?.assignee?.isAgent ? issue.assignee.name : null,
-    workType: issue ? workTypeOf(issue) : null,
+    agentId: issue.assignee.accountId,
+    agentName: issue.assignee.name,
+    workType: workTypeOf(issue),
+    branch: pr.branch,
+    destination: pr.destination,
+    author: pr.author,
     changesRequested: false,
     mergeCommit: null,
   };
@@ -81,12 +94,25 @@ async function record(repo, eventKey, data, rec, receivedAt) {
   const s = signalFor(eventKey, data, rec);
   if (!s) return;
   // One signal per PR and event type (changes requested once per reviewer).
-  const id = `bb:${sha(repo).slice(0, 12)}:${rec.id}:${s.type}${eventKey === 'pullrequest:changes_request_created' ? `:${data.by ?? ''}` : ''}`;
+  const reviewer = eventKey === 'pullrequest:changes_request_created' ? `:${data.by?.id ?? data.by?.name ?? 'unknown'}` : '';
+  const id = `bb:${sha(repo).slice(0, 12)}:${rec.id}:${s.type}${reviewer}`;
   await addSignal({ agentId: rec.agentId, agentName: rec.agentName, workType: rec.workType, type: s.type, issueKey: rec.issueKey, note: s.note, id, at: receivedAt });
   console.log(`bitbucket signal ${s.type} for ${rec.agentName} on ${rec.issueKey} (PR #${rec.id})`);
 }
 
-export async function handleBitbucket({ eventKey, data, receivedAt }) {
+const KEEP = { ttl: { value: 180, unit: 'DAYS' } }; // PR records expire; signals already hold the outcome
+
+// Queue consumer. A Jira or storage error asks the queue to retry instead of losing the event.
+export async function handleBitbucket(body) {
+  try {
+    await handle(body);
+  } catch (e) {
+    console.error(`bitbucket job failed, retrying: ${e.message}`);
+    return new InvocationError({ retryAfter: 60, retryReason: InvocationErrorCode.FUNCTION_RETRY_REQUEST });
+  }
+}
+
+async function handle({ eventKey, data, receivedAt }) {
   const { repo } = data;
   await kvs.set(`bbl:${sha(repo)}`, { eventKey, at: receivedAt });
   if (eventKey.startsWith('pullrequest:')) {
@@ -96,16 +122,16 @@ export async function handleBitbucket({ eventKey, data, receivedAt }) {
     if (eventKey === 'pullrequest:changes_request_created') rec.changesRequested = true;
     if (eventKey === 'pullrequest:fulfilled' && data.pr.mergeCommit) {
       rec.mergeCommit = data.pr.mergeCommit;
-      await kvs.set(mergeKey(repo, data.pr.mergeCommit), rec.id);
+      await kvs.set(mergeKey(repo, data.pr.mergeCommit), rec.id, KEEP);
     }
-    await kvs.set(key, rec);
+    await kvs.set(key, rec, KEEP);
     return;
   }
   if (eventKey === 'repo:push') {
     for (const c of data.commits) {
-      const prId = revertedPr(c.message);
-      const rec = prId && (await kvs.get(prKey(repo, prId)));
-      if (rec) await record(repo, 'revert', { prId }, rec, receivedAt);
+      const parsed = revertedPr(c.message);
+      const rec = parsed && (await kvs.get(prKey(repo, parsed.id)));
+      if (revertsMerge(c, parsed, rec)) await record(repo, 'revert', { prId: parsed.id }, rec, receivedAt);
     }
     return;
   }

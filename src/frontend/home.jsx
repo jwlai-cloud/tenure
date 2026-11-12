@@ -14,7 +14,7 @@ const App = () => {
   const connect = async (rotate = false) => {
     setHookError(null);
     try {
-      setHook(await invoke('bitbucketSetup', { repo, rotate }));
+      setHook(await invoke('bitbucketSetup', { repo, rotate, projectKey: state?.projectKey }));
     } catch (e) {
       setHookError(e.message ?? String(e));
     }

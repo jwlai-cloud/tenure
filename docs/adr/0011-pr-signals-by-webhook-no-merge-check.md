@@ -31,6 +31,13 @@ ADR 0001 planned a `bitbucket:mergeCheck` as Tenure's sensor for PR outcomes, an
 - **A second Forge app with the merge check.** It's the only way to block at merge, but it means two installs, egress (likely losing "Runs on Atlassian" for that app) and a Premium trial. That's too much for a judge's install.
 - **Outcome Reviewer runs for PR failures.** It can't read the diff (no Bitbucket API), so a review would add cost without new evidence. PR events are recorded by rule; a reopen in Jira is still reviewed (ADR 0009).
 
+## Known limits (after the security review)
+
+- **Attribution** is by the work item's AI assignee, not the PR author: Bitbucket shows a person as the author of an agent-opened PR. Anyone who can open a PR in a connected repository can name a work item and send a signal to its agent. Only connect repositories whose contributors you trust.
+- **Reverts** count only in Bitbucket's exact form, `Revert "Merged in <branch> (pull request #N)"`, pushed to the branch the PR was merged into, for a PR Tenure saw merged from that branch. The push event doesn't say who reverted, so anyone who can push to that branch can still write such a commit.
+- A PR is linked to its agent the first time Tenure sees it **while its work item is assigned to an AI agent**. Earlier events are not stored.
+- Job errors retry through the queue. A failed queue push releases the delivery key, so Bitbucket's retry gets through.
+
 ## Consequences
 
 - Only events after the webhook is added are seen. Older PR history is not read.

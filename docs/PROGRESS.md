@@ -21,7 +21,22 @@
   - the same delivery again, and the same body under another event key → ignored, no second signal;
   - signed push with 'Revert "Merged in TNR-9-readme-node22 (pull request #901)"' → `reverted`.
 - The secret was shown in my tool output during the test, so I made a new one with "New secret". The old one now gets 401.
-- Test PR #901 is synthetic. Its two signals are in the dev ledger for docs work.
+- Test PRs #901–#903 are synthetic. Their signals are in the dev ledger for docs work.
+- After the security review: the page computed the HMAC for fixed bodies, so the new secret was never shown to me, and I posted them:
+  - two reviewers' change requests on PR #903 in the same minute → two `changes_requested` signals;
+  - merge of PR #902 → `merged_clean`;
+  - revert commit pushed to `feature/spoof` → ignored; the same commit pushed to `main` (the merge destination) → one `reverted`.
+- Review fixes:
+  - a failed queue push releases the delivery key;
+  - a PR first seen without an AI assignee isn't stored, so later events can still link it;
+  - Jira or storage errors in the job retry through the queue (`InvocationError`);
+  - reverts must use Bitbucket's exact form, land on the merge's destination branch and name the same source branch;
+  - per-reviewer IDs use the account ID, and ID-carrying signals skip the 60-second window;
+  - replay hashing ignores a trailing newline;
+  - PR records expire after 180 days;
+  - changes requested must come from an open PR;
+  - the setup button sends its project key.
+- Known limits are in ADR 0011: attribution is by the work item's AI assignee, not the PR author, and anyone who can push to the merge's destination branch can write a revert commit.
 
 ### Not checked
 - A real Bitbucket delivery. It needs the user to add the webhook and open a PR. The field names are from memory; the first delivery logs them.

@@ -44,7 +44,7 @@ export function issueKeyOf(pr) {
 export function consistent(eventKey, p) {
   const pr = p?.pullrequest;
   if (eventKey === 'pullrequest:fulfilled') return pr?.state === 'MERGED' && Number.isFinite(pr?.id);
-  if (eventKey === 'pullrequest:changes_request_created') return Number.isFinite(pr?.id) && !!p?.changes_request?.user;
+  if (eventKey === 'pullrequest:changes_request_created') return Number.isFinite(pr?.id) && pr?.state === 'OPEN' && !!p?.changes_request?.user;
   if (eventKey === 'repo:push') return Array.isArray(p?.push?.changes);
   if (eventKey === 'repo:commit_status_updated' || eventKey === 'repo:commit_status_created') return !!p?.commit_status?.state && !!p?.commit_status?.commit?.hash;
   return false;
@@ -56,20 +56,29 @@ export function slim(eventKey, p) {
   const repo = p?.repository?.full_name;
   if (eventKey.startsWith('pullrequest:')) {
     const pr = p.pullrequest;
-    return { repo, pr: { id: pr.id, title: String(pr.title ?? '').slice(0, 300), branch: pr.source?.branch?.name ?? null, mergeCommit: pr.merge_commit?.hash ?? null, url: pr.links?.html?.href ?? null }, by: p.changes_request?.user?.display_name ?? null };
+    const u = p.changes_request?.user;
+    return { repo, pr: { id: pr.id, title: String(pr.title ?? '').slice(0, 300), branch: pr.source?.branch?.name ?? null, destination: pr.destination?.branch?.name ?? null, author: pr.author?.display_name ?? null, mergeCommit: pr.merge_commit?.hash ?? null, url: pr.links?.html?.href ?? null }, by: u ? { name: u.display_name ?? null, id: u.account_id ?? u.uuid ?? null } : null };
   }
   if (eventKey === 'repo:push') {
-    return { repo, commits: (p.push.changes ?? []).flatMap((c) => (c.commits ?? []).map((k) => ({ hash: k.hash, message: String(k.message ?? '').slice(0, 500) }))).slice(0, 50) };
+    return { repo, commits: (p.push.changes ?? []).filter((c) => c?.new?.type === 'branch').flatMap((c) => (c.commits ?? []).map((k) => ({ branch: String(c.new.name), hash: k.hash, message: String(k.message ?? '').slice(0, 500) }))).slice(0, 50) };
   }
   return { repo, status: { state: p.commit_status.state, hash: p.commit_status.commit.hash, name: String(p.commit_status.name ?? '').slice(0, 100) } };
 }
 
 // A revert commit names the PR it undoes. Bitbucket's revert button writes
 // 'Revert "Merged in <branch> (pull request #N)"'. -> PR number or null
+// Only that exact form counts: it names the merged branch and the PR number, both checked against
+// Tenure's record of the merge (see revertsMerge).
 export function revertedPr(message) {
-  const m = String(message ?? '').match(/^Revert\b[\s\S]*?pull request #(\d+)/i);
-  return m ? Number(m[1]) : null;
+  const m = String(message ?? '').match(/^Revert "Merged in (\S+) \(pull request #(\d+)\)"/);
+  return m ? { branch: m[1], id: Number(m[2]) } : null;
 }
+
+// A revert counts only for a PR Tenure saw merged, pushed to the branch it was merged into, and
+// naming the same source branch. ponytail: anyone who can push that branch can still write such a
+// commit; Bitbucket's push event doesn't say who reverted. Stated in ADR 0011.
+export const revertsMerge = (commit, parsed, rec) =>
+  !!(parsed && rec?.mergeCommit && rec.destination && commit.branch === rec.destination && parsed.branch === rec.branch);
 
 /**
  * The rule for each event. `pr` is Tenure's stored record of the PR:
@@ -78,7 +87,7 @@ export function revertedPr(message) {
  */
 export function signalFor(eventKey, data, pr) {
   if (!pr?.agentId) return null; // the work item was not assigned to an AI agent
-  if (eventKey === 'pullrequest:changes_request_created') return { type: 'changes_requested', note: `Changes requested on PR #${data.pr.id}${data.by ? ` by ${data.by}` : ''}` };
+  if (eventKey === 'pullrequest:changes_request_created') return { type: 'changes_requested', note: `Changes requested on PR #${data.pr.id}${data.by?.name ? ` by ${data.by.name}` : ''}` };
   if (eventKey === 'pullrequest:fulfilled') return pr.changesRequested ? null : { type: 'merged_clean', note: `PR #${data.pr.id} merged with no changes requested` };
   if (eventKey === 'revert') return { type: 'reverted', note: `PR #${data.prId} was reverted` };
   if (eventKey.startsWith('repo:commit_status') && data.status.state === 'FAILED' && pr.mergeCommit === data.status.hash) return { type: 'build_failed', note: `Build "${data.status.name}" failed on the merge of PR #${pr.id}` };
