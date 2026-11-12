@@ -39,6 +39,16 @@ You need: a Jira Cloud site with Rovo, and Jira admin rights (for the demo proje
 - **The Outcome Reviewer** is an agent on our shared Forge agent runtime (Claude Sonnet 5 through Forge LLMs). It reads work items only in the project it is reviewing, plus Tenure's agent records, which span projects. Every write the reviewer makes waits for a person, and each step is kept in an audit trail.
 - **Cost:** a review takes about 30 seconds and costs about $0.03 to $0.09. The install has a daily cap of 50 model calls. Past it, or if a review fails, Tenure records a reopen by the plain rule and says so in a comment; a take-over is then not recorded. The panel shows the stopped review.
 
+## Bitbucket pull requests (optional)
+
+Tenure can also learn from pull requests: merged with no changes requested, changes requested, reverted, or a failed build after merge.
+
+1. On **Apps → Tenure**, under **Bitbucket pull requests**, enter the repository as `workspace/repository` and click **Connect**. You need Jira admin rights.
+2. In Bitbucket, open the repository → **Repository settings** → **Webhooks** → **Add webhook**. Paste the URL and secret Tenure shows. Triggers: Repository push; Pull request merged and changes requested; Build status created and updated.
+3. Name the work item in the pull request's branch or title, for example `TNR-8-add-index`. The signal goes to the AI agent assigned to that work item.
+
+Bitbucket can't block a merge from Tenure without a second app, so at merge time Tenure only advises (`check_autonomy`). The Jira Done gate still blocks.
+
 ## For outside agents (optional)
 
 Tenure's three tools (`get_mission_brief`, `check_autonomy`, `report_run`) are exposed over MCP at `https://mcp.atlassian.com/forge/47403e71-6558-40da-96bb-0002c29131d5`.
