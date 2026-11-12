@@ -127,7 +127,7 @@ async function onStatus(issueId) {
     // One review per reopen: `done.at` identifies it, so a second delivery of the event starts nothing.
     let started;
     try {
-      started = await startReview({ issueKey: issue.key, agentId: done.agentId, agentName: done.agentName, workType: done.workType, event: 'reopened' }, `reopened:${done.at}`);
+      started = await startReview({ issueKey: issue.key, agentId: done.agentId, agentName: done.agentName, workType: done.workType, event: 'reopened', eventAt: now }, `reopened:${done.at}`);
     } catch (e) {
       console.warn(`review could not start for ${issue.key}, recording by rule: ${e.message}`);
       await addSignal({ agentId: done.agentId, agentName: done.agentName, workType: done.workType, type: 'reopened', issueKey: issue.key, note: `Reopened to ${issue.status}` });
@@ -162,7 +162,7 @@ async function onTakenOver(issueId, item, changelogId) {
     if (to.accountType !== 'atlassian') return; // agent to agent, or to an app
     const issue = await getIssue(asApp(), issueId);
     const agentName = (await getUser(asApp(), fromId)).name ?? fromId;
-    await startReview({ issueKey: issue.key, agentId: fromId, agentName, workType: workTypeOf(issue), event: 'taken_over' }, `taken_over:${changelogId ?? `${fromId}>${toId}`}`);
+    await startReview({ issueKey: issue.key, agentId: fromId, agentName, workType: workTypeOf(issue), event: 'taken_over', eventAt: new Date().toISOString() }, `taken_over:${changelogId ?? `${fromId}>${toId}`}`);
   } catch (e) {
     console.warn(`take-over review could not start for work item ${issueId}: ${e.message}`); // no rule fallback: a take-over alone proves nothing
   }

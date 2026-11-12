@@ -10,7 +10,7 @@ function fakeStore(seed = {}) {
   const k = (a, w) => `${a}:${w}`;
   const record = async (agentId, workType) => {
     const r = recs[k(agentId, workType)] ?? { agentId, workType, signals: [] };
-    return { ...r, ...effectiveLevel(score(r.signals), ovr[k(agentId, workType)], r.signals) };
+    return { ...r, ...effectiveLevel(score(r.signals, undefined, Date.parse('2026-12-01')), ovr[k(agentId, workType)], r.signals) };
   };
   return {
     recs,
@@ -170,4 +170,12 @@ test('write tools refuse another agent, work type or work item', async () => {
   await assert.rejects(tools.recordOutcomeSignal.run({ ...base, workType: 'docs' }, ctx()), /this run's work type/);
   await assert.rejects(tools.recordOutcomeSignal.run({ ...base, workItem: 'TNR-2' }, ctx()), /this run's work item/);
   await assert.rejects(tools.proposeLevelChange.run({ agentId: 'other', workType: 'migration', level: 'Trusted', reason: 'x' }, ctx()), /this run's agent/);
+});
+
+test('an outcome signal is dated at the event, not at the approval', async () => {
+  const store = fakeStore(probation);
+  const tools = makeTools({ jira: null, route, store });
+  const c = ctx({ input: { issueKey: 'TNR-1', agentId: 'bot', workType: 'migration', eventAt: '2026-11-10T08:00:00Z' } });
+  await tools.recordOutcomeSignal.run({ agentId: 'bot', workType: 'migration', type: 'reopened', workItem: 'TNR-1', evidence: 'x' }, c);
+  assert.equal(store.recs['bot:migration'].signals.at(-1).at, '2026-11-10T08:00:00Z');
 });

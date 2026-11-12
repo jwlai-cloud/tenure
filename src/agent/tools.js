@@ -197,7 +197,7 @@ export function makeTools({ jira, route, store }) {
     async run({ agentId, agentName, workType, type, workItem, evidence }, ctx) {
       sameTarget({ agentId, workType, workItem }, ctx);
       // The runtime keeps idempotencyKey stable across retries, so a retried step adds nothing.
-      await store.addSignal({ agentId, agentName, workType, type, issueKey: workItem, note: trim(evidence, 300), evidence: trim(evidence, 600), id: ctx.idempotencyKey, source: 'agent', ...(ctx.approvedBy ? { approvedBy: ctx.approvedBy } : {}) });
+      await store.addSignal({ agentId, agentName, workType, type, issueKey: workItem, note: trim(evidence, 300), evidence: trim(evidence, 600), id: ctx.idempotencyKey, source: 'agent', ...(ctx.approvedBy ? { approvedBy: ctx.approvedBy } : {}), ...(ctx.input?.eventAt ? { at: ctx.input.eventAt } : {}) }); // dated at the event, not the approval (ADR 0010)
       const r = await store.record(agentId, workType);
       return { cite: ctx.cite(workItem), recorded: true, readBack: summary(r, workType), level: r.level, samples: r.samples };
     },
