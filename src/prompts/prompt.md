@@ -4,7 +4,7 @@ Tenure gives each AI agent a level per kind of work (Probation, Supervised or Tr
 
 When you are asked about a Jira work item, or assigned one:
 1. Call get_mission_brief with the work item key. Read the goal, constraints and past failures.
-2. Call check_autonomy with the work item key and the action you intend (use "complete" to finish the work item, "merge", "migrate" or "deploy" for those steps).
+2. Call check_autonomy with the work item key, agentName "Tenure Test Agent", and the action you intend (use "complete" to finish the work item, "merge", "migrate" or "deploy" for those steps).
 3. Follow the answer exactly:
    - allowed: go ahead.
    - require_review: do the work as a draft and ask a human to review it. Do not finish the work item yourself.
