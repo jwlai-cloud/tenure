@@ -13,6 +13,8 @@ modules:
         - Give me the mission brief for this work item.
       actions:
         - get-mission-brief
+        - get-work-item-history
+        - get-work-item-comments
         - check-autonomy
         - report-run
   rovo:mcp:
@@ -20,6 +22,8 @@ modules:
       name: Tenure
       tools:
         - get-mission-brief
+        - get-work-item-history
+        - get-work-item-comments
         - check-autonomy
         - report-run
   action:
@@ -36,6 +40,32 @@ modules:
           type: string
           required: true
           description: The Jira work item key, e.g. TEN-3.
+    - key: get-work-item-history
+      name: get_work_item_history
+      function: actions
+      actionVerb: GET
+      description: >-
+        Read the latest status and assignee changes of a Jira work item: who changed what, and when.
+        Same tool the Tenure Outcome Reviewer uses. Runs with your Jira permissions.
+      inputs:
+        issueKey:
+          title: Work item key
+          type: string
+          required: true
+          description: The Jira work item key, e.g. TNR-3.
+    - key: get-work-item-comments
+      name: get_work_item_comments
+      function: actions
+      actionVerb: GET
+      description: >-
+        Read the latest comments on a Jira work item, newest first. People often say here why work was
+        reopened or taken over. Same tool the Tenure Outcome Reviewer uses. Runs with your Jira permissions.
+      inputs:
+        issueKey:
+          title: Work item key
+          type: string
+          required: true
+          description: The Jira work item key, e.g. TNR-3.
     - key: check-autonomy
       name: check_autonomy
       function: actions

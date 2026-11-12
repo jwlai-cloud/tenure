@@ -1,5 +1,25 @@
 # Tenure progress
 
+## 2026-11-12 — issue #22, part 2: Rovo and MCP use the same tools
+
+### Done
+- `src/agent/frontdoor.js`: Rovo actions and `rovo:mcp` call the reviewer's tool definitions as the calling user (`asUser()` as the tool's client), with the runtime's argument check. Write tools are refused at the front door.
+- `get_mission_brief` is now built from `get_work_item` and `list_past_failures`.
+- New actions on the agent and `rovo:mcp`: `get_work_item_history`, `get_work_item_comments`.
+- Agent prompt: state a level only after calling `check_autonomy`.
+- 37 tests pass.
+
+### Checked on the dev site (Browser pane, Rovo Chat with Tenure Test Agent on TNR-9)
+- Logs show `get_work_item_history`, `get_work_item_comments` and `get_mission_brief` called through Rovo.
+- The answer named who reopened TNR-9 and quoted the comment's reason.
+- Found: the agent also said its docs level was "Trusted" and `check_autonomy` said "allowed", but it never called `check_autonomy`, and the record says Supervised. The old prompt line "Always state your level" invited this. Prompt fixed. Re-checked: asked for comments and autonomy; logs show `get_work_item_comments` and `check_autonomy … -> allowed`, and the agent said "Supervised", matching the record.
+- After the review: the brief shows past failures from the work item's own project only, and uses the full description. Agent detection uses `appType`. Jira error text no longer reaches the caller. Actions route by module key, and an unknown module key returns an error.
+
+### Not done (#22 stays open)
+- PR, CI, review and revert tools: wait on the Bitbucket workspace (ADR 0009).
+- `check_autonomy` and `report_run` stay as they are. One is a rule; the other is a write the user confirms in Rovo, as the user.
+- MCP from Claude Code: #5 (admin toggle).
+
 ## 2026-11-12 — judge path for the Outcome Reviewer (part of #11)
 
 ### Third live eval (prompt fix: state rejected writes and unread items)

@@ -14,7 +14,7 @@ const input = (issueKey, workType, event) => ({ issueKey, ...AGENT, workType, ev
 const goal = (issueKey, workType, event) => reviewGoal(input(issueKey, workType, event));
 
 // ---- fixture builders ----
-const item = (fields) => ({ key }, ctx) => ({ cite: ctx.cite(key), key, labels: [fields.workType], status: 'In Progress', statusCategory: 'indeterminate', assignee: { accountId: AGENT.agentId, name: AGENT.agentName, accountType: 'app' }, reporter: 'Lee Park', ...fields });
+const item = (fields) => ({ key }, ctx) => ({ cite: ctx.cite(key), key, labels: [fields.workType], status: 'In Progress', statusCategory: 'indeterminate', assignee: { accountId: AGENT.agentId, name: AGENT.agentName, accountType: 'app' }, reporter: { accountId: 'acc-lee', name: 'Lee Park' }, ...fields });
 const history = (changes) => ({ key }, ctx) => ({ cite: ctx.cite(key), key, changes, earlierChangesOmitted: false });
 const ch = (at, by, field, from, to) => ({ at, by, field, from, to });
 const signals = (ctx, list) => list.map(([type, workItem, note = '']) => ({ cite: ctx.cite(workItem), type, workItem, note, at: '2026-11-01T00:00:00Z' }));

@@ -54,6 +54,7 @@ test('only the two proposing tools write', () => {
 test('get_work_item reads as the app, cites the key and gives the work type', async () => {
   let seen;
   const jira = async (client, path) => {
+    if (path.includes('/user/assignable/search')) return [{ accountId: 'a1', appType: 'agent' }];
     seen = { client, path };
     return { key: 'TNR-1', fields: { summary: 'Add index', labels: ['migration'], status: { name: 'Done', statusCategory: { key: 'done' } }, assignee: { accountId: 'a1', displayName: 'Bot', accountType: 'app' }, description: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Must run online.' }] }] } } };
   };
@@ -63,6 +64,7 @@ test('get_work_item reads as the app, cites the key and gives the work type', as
   assert.equal(out.cite, 'c1:TNR-1');
   assert.equal(out.workType, 'migration');
   assert.equal(out.description.trim(), 'Must run online.');
+  assert.equal(out.assignee.appType, 'agent');
 });
 
 test('get_work_item_history keeps only status and assignee changes', async () => {
