@@ -1,11 +1,12 @@
 // Tenure's Jira-side operations: record lookups, signals from Jira events, the test agent run,
 // the workflow gate and the three MCP tools. Everything here runs in the Jira installation,
 // so it all shares one Forge storage (ADR 0006).
-import { asApp, route, jira, getIssue, addComment, adfText } from './atlassian.js';
+import { asApp, route, jira, getIssue, getUser, addComment, adfText } from './atlassian.js';
 import { addSignal, record, allRecords, getDoneAt, setDoneAt, setRun, getRun, getMeta, setMeta } from './store.js';
 import { workTypeOf, decide, blocksDone, summary, isReopen } from './lib/score.js';
 import { missionBrief } from './lib/brief.js';
 import { pickAgent, nameId } from './lib/agent.js';
+import { startReview } from './agent/index.js';
 
 export const TEST_AGENT_NAME = 'Tenure Test Agent';
 
@@ -76,7 +77,10 @@ export async function onIssueEvent(event) {
   const issueId = event.issue?.id;
   if (!issueId) return;
   const items = event.changelog?.items ?? [];
-  if (event.eventType === 'avi:jira:assigned:issue') await onAssigned(issueId);
+  if (event.eventType === 'avi:jira:assigned:issue') {
+    await onAssigned(issueId);
+    await onTakenOver(issueId, items.find((i) => fieldOf(i) === 'assignee'));
+  }
   if (items.some((i) => fieldOf(i) === 'status')) await onStatus(issueId);
 }
 
@@ -117,12 +121,38 @@ async function onStatus(issueId) {
   if (issue.statusCategory !== 'done' && done) {
     await setDoneAt(issueId, null);
     if (!isReopen({ fromCategory: 'done', toCategory: issue.statusCategory, doneAt: done.at, now })) return;
-    await addSignal({ agentId: done.agentId, agentName: done.agentName, workType: done.workType, type: 'reopened', issueKey: issue.key, note: `Reopened to ${issue.status}` });
-    const rec = await record(done.agentId, done.workType);
-    await addComment(asApp(), issue.id, [
-      [{ text: `Tenure recorded a reopen against ${done.agentName}.` }],
-      [`Reopened within 14 days of Done. ${summary(rec, done.workType)}`],
-    ]);
+    // The Outcome Reviewer decides whether the reopen was the agent's doing (ADR 0009).
+    // If a run cannot start (daily cap, model down), fall back to the plain rule.
+    try {
+      await startReview({ issueKey: issue.key, agentId: done.agentId, agentName: done.agentName, workType: done.workType, event: 'reopened' });
+      await addComment(asApp(), issue.id, [
+        [{ text: `Tenure is reviewing this reopen of ${done.agentName}'s work.` }],
+        ['The Outcome Reviewer reads the history, decides whether it was the agent\'s doing, and proposes what to record. A project admin approves it in the Tenure panel on this work item.'],
+      ]);
+    } catch (e) {
+      console.warn(`review could not start for ${issue.key}, recording by rule: ${e.message}`);
+      await addSignal({ agentId: done.agentId, agentName: done.agentName, workType: done.workType, type: 'reopened', issueKey: issue.key, note: `Reopened to ${issue.status}` });
+      const rec = await record(done.agentId, done.workType);
+      await addComment(asApp(), issue.id, [
+        [{ text: `Tenure recorded a reopen against ${done.agentName}.` }],
+        [`Reopened within 14 days of Done. ${summary(rec, done.workType)}`],
+      ]);
+    }
+  }
+}
+
+// A person took a work item over from an agent Tenure knows: start a review (ADR 0009).
+// `item` is the assignee entry of the event's changelog; its from/to are account IDs.
+async function onTakenOver(issueId, item) {
+  const fromId = item?.from;
+  if (!fromId || (await getMeta(`appType:${fromId}`)) !== 'agent') return;
+  const issue = await getIssueWithAgent(asApp(), issueId);
+  if (!issue.assignee || issue.assignee.isAgent || issue.assignee.accountType !== 'atlassian') return; // unassigned or agent to agent
+  try {
+    const agentName = (await getUser(asApp(), fromId)).name ?? fromId;
+    await startReview({ issueKey: issue.key, agentId: fromId, agentName, workType: workTypeOf(issue), event: 'taken_over' });
+  } catch (e) {
+    console.warn(`take-over review could not start for ${issue.key}: ${e.message}`); // no rule fallback: a take-over alone proves nothing
   }
 }
 

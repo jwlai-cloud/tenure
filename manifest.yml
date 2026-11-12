@@ -119,7 +119,14 @@ modules:
       events:
         - avi:jira:assigned:issue
         - avi:jira:updated:issue
+  consumer:
+    - key: agent-steps-consumer
+      queue: agent-steps
+      function: agent-step
   function:
+    - key: agent-step
+      handler: index.agentStep
+      timeoutSeconds: 300
     - key: resolver
       handler: index.handler
     - key: actions
