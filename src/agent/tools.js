@@ -132,7 +132,7 @@ export function makeTools({ jira, route, store }) {
     },
     async run({ agentId, agentName, workType, type, workItem, evidence }, ctx) {
       // The runtime keeps idempotencyKey stable across retries, so a retried step adds nothing.
-      await store.addSignal({ agentId, agentName, workType, type, issueKey: workItem, note: trim(evidence, 300), evidence: trim(evidence, 600), id: ctx.idempotencyKey, source: 'agent' });
+      await store.addSignal({ agentId, agentName, workType, type, issueKey: workItem, note: trim(evidence, 300), evidence: trim(evidence, 600), id: ctx.idempotencyKey, source: 'agent', ...(ctx.approvedBy ? { approvedBy: ctx.approvedBy } : {}) });
       const r = await store.record(agentId, workType);
       return { cite: ctx.cite(workItem), recorded: true, readBack: summary(r, workType), level: r.level, samples: r.samples };
     },
@@ -156,9 +156,8 @@ export function makeTools({ jira, route, store }) {
     async run({ agentId, workType, level, reason }, ctx) {
       const before = await store.record(agentId, workType);
       if (before.level === level) return { changed: false, readBack: `Already ${level}.` };
-      // This runs only after the runtime's approval gate. The run record keeps who approved;
-      // the contract's ctx has no approver field, so the ledger stores the run ID instead.
-      const after = await store.setLevelOverride(agentId, workType, { level, reason: trim(reason, 600), by: `run:${ctx.runId}`, id: ctx.idempotencyKey });
+      // This runs only after the runtime's approval gate; ctx.approvedBy is who approved it.
+      const after = await store.setLevelOverride(agentId, workType, { level, reason: trim(reason, 600), by: ctx.approvedBy ?? `run:${ctx.runId}`, id: ctx.idempotencyKey });
       return { changed: true, from: before.level, to: after.level, readBack: summary(after, workType) };
     },
   };

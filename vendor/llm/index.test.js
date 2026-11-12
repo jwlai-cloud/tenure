@@ -107,10 +107,10 @@ test('claimDailySlot repairs a hint a slow caller set too low', async () => {
   assert.equal(writes, 1); // straight to the repair write, no probing
 });
 
-test('isTaken: 4xx means taken; 5xx and network errors are rethrown', async () => {
+test('isTaken: only a key conflict means taken', async () => {
   const { isTaken } = await import('./index.js');
-  assert.equal(isTaken({ responseDetails: { status: 409 } }), true);
-  assert.equal(isTaken({ responseDetails: { status: 400 }, code: 'SOMETHING_ELSE' }), true);
+  assert.equal(isTaken({ code: 'KEY_CONFLICT', responseDetails: { status: 409 } }), true);
+  assert.equal(isTaken({ responseDetails: { status: 400 }, code: 'SOMETHING_ELSE' }), false);
   assert.equal(isTaken({ responseDetails: { status: 503 } }), false);
   assert.equal(isTaken(new Error('socket hang up')), false);
 });

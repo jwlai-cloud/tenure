@@ -15,6 +15,7 @@
 - Read the run's answer on the TNR-9 record card. Reopen an item with a visible reason (a comment or description note), check the proposal, approve it in the panel, and confirm the read-back and the audit trail.
 - Then the PR for #10, review, and ask the coordinator about live evals.
 
+
 ## 2026-11-12 — issue #21: evidence source (ADR 0009), reviewer config and golden scenarios
 
 ### Done

@@ -8,14 +8,14 @@ const pairKey = (agentId, workType) => `led:${agentId}:${workType}`;
 const overrideKey = (agentId, workType) => `ovr:${agentId}:${workType}`;
 const MAX_SIGNALS = 200; // ponytail: older signals dropped; score only reads the last 20.
 
-export async function addSignal({ agentId, agentName, workType, type, issueKey, note, id, evidence, source, at = new Date().toISOString() }) {
+export async function addSignal({ agentId, agentName, workType, type, issueKey, note, id, evidence, source, approvedBy, at = new Date().toISOString() }) {
   const key = pairKey(agentId, workType);
   const rec = (await kvs.get(key)) ?? { agentId, agentName, workType, signals: [] };
   // Same signal for the same work item twice in a minute = duplicate trigger delivery.
   if (rec.signals.some((s) => s.type === type && s.issueKey === issueKey && Math.abs(Date.parse(s.at) - Date.parse(at)) < 60_000)) return rec;
   if (id && rec.signals.some((s) => s.id === id)) return rec; // retried agent tool call
   rec.agentName = agentName || rec.agentName;
-  rec.signals = [...rec.signals, { type, issueKey, note, at, ...(id ? { id } : {}), ...(evidence ? { evidence } : {}), ...(source ? { source } : {}) }].slice(-MAX_SIGNALS);
+  rec.signals = [...rec.signals, { type, issueKey, note, at, ...(id ? { id } : {}), ...(evidence ? { evidence } : {}), ...(source ? { source } : {}), ...(approvedBy ? { approvedBy } : {}) }].slice(-MAX_SIGNALS);
   await kvs.set(key, rec);
   // ponytail: read-change-write of the pair list, no lock. Fine at hackathon volume.
   const pairs = (await kvs.get('pairs')) ?? [];

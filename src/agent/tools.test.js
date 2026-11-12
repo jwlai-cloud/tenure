@@ -91,7 +91,8 @@ test('record_outcome_signal adds one signal, reads it back, and a retry adds not
 test('propose_level_change applies the approved level until a newer signal', async () => {
   const store = fakeStore(probation);
   const tools = makeTools({ jira: null, route, store });
-  const out = await tools.proposeLevelChange.run({ agentId: 'bot', workType: 'migration', level: 'Supervised', reason: 'Both reverts were spec problems.' }, ctx());
+  const out = await tools.proposeLevelChange.run({ agentId: 'bot', workType: 'migration', level: 'Supervised', reason: 'Both reverts were spec problems.' }, ctx({ approvedBy: 'lead-1' }));
+  assert.equal(store.ovr['bot:migration'].by, 'lead-1');
   assert.deepEqual([out.changed, out.from, out.to], [true, 'Probation', 'Supervised']);
   const rec = await tools.getAgentRecord.run({ agentId: 'bot', workType: 'migration' }, ctx());
   assert.deepEqual([rec.level, rec.computedLevel], ['Supervised', 'Probation']);
