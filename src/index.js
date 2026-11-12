@@ -6,6 +6,8 @@ import * as t from './tenure.js';
 import { demoProject, demoHistory, demoIssues, demoGate, PROJECT_KEY } from './demo.js';
 import { gateKeyFrom } from './lib/gate.js';
 
+import { reviewer, reviewsFor, runBelongsTo } from './agent/index.js';
+
 const resolver = new Resolver();
 
 const issueKeyOf = (context) => {
@@ -26,8 +28,25 @@ resolver.define('getPanel', async ({ context }) => {
     record: agent?.isAgent ? card(rec, workType) : null,
     peers: (await t.peers(workType)).map((r) => ({ agentName: r.agentName, level: r.level, samples: r.samples, summary: summary(r, workType) })),
     run: await getRun(issue.key),
+    reviews: await reviewsFor(issue.key),
   };
 });
+
+// Approve or reject one proposed write of a review. The runtime checks canApprove (project admin)
+// with the account ID from the Forge context, never from the payload.
+const decide = (action) => async ({ payload, context }) => {
+  const issueKey = issueKeyOf(context);
+  const runId = String(payload.runId);
+  if (!(await runBelongsTo(issueKey, runId))) throw new Error('This review does not belong to this work item.');
+  try {
+    await reviewer[action](runId, String(payload.callId), { accountId: context.accountId, ...(payload.reason ? { reason: String(payload.reason).slice(0, 500) } : {}) });
+  } catch (e) {
+    throw new Error(/not allowed/.test(e.message) ? 'Only a project admin or a Jira admin can approve or reject this.' : e.message);
+  }
+  return reviewsFor(issueKey);
+};
+resolver.define('approveReview', decide('approve'));
+resolver.define('rejectReview', decide('reject'));
 
 resolver.define('getHome', async () => ({
   records: (await allRecords()).map((r) => ({ ...card(r, r.workType), workType: r.workType })),
@@ -75,5 +94,6 @@ export async function actions(payload, context) {
 }
 
 export const validate = (args) => t.validate(args);
+export const agentStep = (event, context) => reviewer.step(event, context);
 export const onIssueEvent = (event) => t.onIssueEvent(event);
 

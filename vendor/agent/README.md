@@ -47,7 +47,7 @@ export const getIssue = {
 | `name` | `^[a-z][a-z0-9_]{0,63}$`. The model sees it. |
 | `description` | What it returns and when to use it. The model picks tools from this, so say only what the tool really does. |
 | `effect` | `read`: no side effects. `write`: changes data and can be undone (comment, reassign, create a page). `irreversible`: can't be undone (delete, resolve a JSM request, notify people). When unsure, pick the stronger class. The app's PR reviewer checks every `effect`. |
-| `schema` | JSON Schema with `type: 'object'` at the top, or a zod object. Arguments are checked before `run`. A bad call goes back to the model as an error result and `run` is not called. |
+| `schema` | JSON Schema with `type: 'object'` at the top, or a zod object. Arguments are checked before `run`. For JSON Schema the check covers `type`, `enum`, `required`, `properties`, `additionalProperties: false` and `items`; other keywords (`pattern`, `minLength`, `maximum`) reach the model but aren't enforced. Use zod when a write tool needs more. A bad call goes back to the model as an error result and `run` is not called. |
 | `run(args, ctx)` | Async. Return JSON-serialisable data. Results over 8 KB are cut by the runtime, so trim long text yourself. Throw on failure: the message goes back to the model and the run continues. |
 
 ### Effect classes and the approval gate
@@ -77,10 +77,34 @@ const policy = ({ tool, args, run }) => tool.name === 'add_comment' && args.key 
 | `ctx.callId` | ID of this tool call. Citation tokens from this call start with it. |
 | `ctx.input` | The `input` the run was started with. |
 | `ctx.asApp()` | `api.asApp()` from `@forge/api`: calls as the app. Use this by default. |
-| `ctx.asUser()` | Throws. Steps run in a queue consumer, where Forge has no user session (checked on Forge: 401 `AUTH_TYPE_UNAVAILABLE`). Use `asApp()`; the run record keeps who started and who approved. |
+| `ctx.asUser()` | Calls as the person who started the run (`startedBy`), by offline impersonation: `api.asUser(accountId)`. Needed for Teamwork Graph, which has no `asApp()`. Throws if the run has no `startedBy`. `startedBy` must be `context.accountId` from a resolver, never an ID from a payload, a field or a tool argument: whoever it names is who the tool acts as. The app must declare the scopes it uses this way with `allowImpersonation: true` (see below). Use `asApp()` for everything else. |
 | `ctx.cite(id)` | Registers `id` (a work item key, page ID, PR ID) as something the final answer may cite, and returns its citation token, `callId:id`. Put the token in your result next to the item. |
+| `ctx.approvedBy` | Account ID of the person who approved this call, from the approval record. `null` for read tools and for writes the policy allowed. Store it in your own ledger. |
 | `ctx.idempotencyKey` | `${runId}:${callId}`. Stable across retries. |
 | `ctx.log(msg, data?)` | One structured log line tagged with run and call IDs. |
+
+### Calling as the user from a queued step
+
+Steps run in a queue consumer, which has no user session: plain `api.asUser()` fails there with 401
+`AUTH_TYPE_UNAVAILABLE`, and `api.asUser(accountId)` fails with 401 `NO_IMPERSONATION_SCOPES_DEFINED`
+unless the manifest allows it. Declare scopes as a map, and mark only the ones a tool needs as the user:
+
+```yaml
+permissions:
+  scopes:
+    storage:app: {}
+    write:jira-work: {}
+    read:jira-work:
+      allowImpersonation: true
+    read:graph:user:atlassian:
+      allowImpersonation: true
+```
+
+- Checked on the dev site (2026-11-12): with this, a queued `asUser(accountId).requestJira` returned 200 as that person, and `requestTeamworkGraph` got past sign-in.
+- The app stayed eligible for Runs on Atlassian.
+- Changing scopes is a major version: `forge deploy --approve MAJOR_VERSION_RULE`, then `forge install --upgrade`.
+- Forge refuses to impersonate people without access to the app, and scopes that need the person's own consent (such as `read:me`).
+- Keep the list short, and keep writes on `asApp()`: the approval record already says who approved. Shared ADR 0009 has the reasons.
 
 ### Citations
 
@@ -254,30 +278,53 @@ import { runEvals } from '@codegeist/agent/evals.js';
 test('golden scenarios', async () => assert.equal((await runEvals(agentConfig, scenarios)).rate, 1));
 ```
 
-Live: add a web trigger that runs one scenario per request (a sync function has about 55 s, so one at a
-time). It must check a secret, because it spends real model calls:
+Live: add a **static** web trigger that runs one scenario per request (a sync function has about 55 s, so
+one at a time). Static means the response is one of the fixed outputs in the manifest. A dynamic web
+trigger can return any data, which loses the Runs on Atlassian trust signal. It must check a secret,
+because it spends real model calls:
+
+```yaml
+# manifest.yml
+modules:
+  webtrigger:
+    - key: live-evals
+      function: live-evals
+      response:
+        type: static
+        outputs:
+          - { key: pass, statusCode: 200, contentType: application/json, body: '{"pass":true}' }
+          - { key: fail, statusCode: 200, contentType: application/json, body: '{"pass":false}' }
+          - { key: end, statusCode: 404, contentType: application/json, body: '{"end":true}' }
+  function:
+    - key: live-evals
+      handler: index.liveEvals
+```
 
 ```js
 // src/index.js. Set the secret once: forge variables set --encrypt EVAL_TOKEN <random>
 import { chat } from '@forge/llm';
 import { kvs } from '@forge/kvs';
 import { runScenario } from '@codegeist/agent/evals.js';
-const reply = (statusCode, obj) => ({ statusCode, headers: { 'Content-Type': ['application/json'] }, body: JSON.stringify(obj) });
 export const liveEvals = async (req) => {
   const token = process.env.EVAL_TOKEN;
-  if (!token || req.headers?.['x-eval-token']?.[0] !== token) return reply(404, {});
-  const q = req.queryParameters ?? {};
-  if (q.list) return reply(200, { count: scenarios.length });
-  const s = scenarios[Number(q.scenario?.[0])];
-  if (!s) return reply(400, { error: 'unknown scenario' });
+  const n = Number(req.queryParameters?.scenario?.[0]);
+  const s = Number.isInteger(n) ? scenarios[n] : undefined;
+  if (!token || req.headers?.['x-eval-token']?.[0] !== token || !s) return { outputKey: 'end' };
   const { name, pass, failures, recording, run } = await runScenario(agentConfig, s, { chat, capKvs: kvs }); // counts against the daily cap
-  return reply(200, { name, pass, failures, answer: run.answer, recording });
+  console.log(JSON.stringify({ eval: name, pass, failures }));
+  try {
+    await kvs.set(`evals:last:${n}`, { name, pass, failures, answer: run.answer, recording }); // details stay inside Forge
+  } catch (e) {
+    console.log(JSON.stringify({ eval: name, recordingNotSaved: e.message })); // e.g. over the 240 KB value limit
+  }
+  return { outputKey: pass ? 'pass' : 'fail' };
 };
 ```
 
-Then, from the hub: `EVAL_TOKEN=... scripts/live-evals.sh <web-trigger-url> 3 evals-out/`. It prints each
-scenario and the pass rate, and saves each run's `recording`, ready to paste into the replay scenario. A
-live run of 10 scenarios costs about $1.50 at the rates above.
+Then, from the hub: `EVAL_TOKEN=... scripts/live-evals.sh <web-trigger-url> 3`. It runs scenario 0, 1, 2…
+until the trigger answers the `end` output, prints the pass rate, and exits non-zero unless every scenario passed. Failure reasons are in `forge logs`, and each
+run's `recording` is in KVS under `evals:last:<n>`, to copy into the replay scenario. A live run of 10
+scenarios costs about $0.20 at the rates above (measured: about $0.017 per scenario).
 
 A scenario fails if the status isn't `done` (unless `expect.status` says otherwise), the answer isn't
 grounded (unless `expect.grounded: false`), recorded replies are left over in replay, or an expected call

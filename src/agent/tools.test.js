@@ -32,7 +32,7 @@ function fakeStore(seed = {}) {
 }
 
 const route = (strings, ...vals) => strings.reduce((out, s, i) => out + s + (vals[i] ?? ''), '');
-const ctx = (extra = {}) => ({ runId: 'r1', callId: 'c1', input: { issueKey: 'TNR-1' }, idempotencyKey: 'r1:c1', cite: (id) => `c1:${id}`, asApp: () => 'app', log() {}, ...extra });
+const ctx = (extra = {}) => ({ runId: 'r1', callId: 'c1', input: { issueKey: 'TNR-1', agentId: 'bot', workType: 'migration' }, idempotencyKey: 'r1:c1', cite: (id) => `c1:${id}`, asApp: () => 'app', log() {}, ...extra });
 const sig = (type, i, issueKey) => ({ type, issueKey, at: `2026-11-0${i}T00:00:00Z` });
 const probation = { 'bot:migration': { agentId: 'bot', agentName: 'Bot', workType: 'migration', signals: [sig('completed', 1, 'T-1'), sig('reverted', 2, 'T-2'), sig('completed', 3, 'T-3'), sig('reverted', 4, 'T-4'), sig('completed', 5, 'T-5')] } };
 
@@ -71,6 +71,24 @@ test('get_work_item_history keeps only status and assignee changes', async () =>
   assert.deepEqual(out.changes, [{ at: 't1', by: 'Lee', field: 'status', from: 'Done', to: 'In Progress' }]);
 });
 
+test('get_work_item_comments returns text, author and whether an app wrote it, scoped to the run', async () => {
+  const jira = async (_c, path) => {
+    assert.match(path, /\/issue\/TNR-1\/comment\?orderBy=-created/);
+    return { comments: [{ created: 't2', author: { displayName: 'Lee', accountType: 'atlassian' }, body: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Reopening: env section still says Node 18.' }] }] } }, { created: 't1', author: { displayName: 'tenure', accountType: 'app' }, body: { type: 'doc', content: [] } }] };
+  };
+  const tools = makeTools({ jira, route, store: fakeStore() });
+  const out = await tools.getWorkItemComments.run({ key: 'TNR-1' }, ctx());
+  assert.deepEqual(out.comments.map((c) => [c.by, c.byApp, c.text]), [['Lee', false, 'Reopening: env section still says Node 18.'], ['tenure', true, '']]);
+  assert.equal(out.cite, 'c1:TNR-1');
+  await assert.rejects(tools.getWorkItemComments.run({ key: 'HR-1' }, ctx()), /outside this run/);
+});
+
+test('record and failure lists can be cited even when empty', async () => {
+  const tools = makeTools({ jira: null, route, store: fakeStore() });
+  assert.equal((await tools.getAgentRecord.run({ agentId: 'x', workType: 'docs' }, ctx())).cite, 'c1:record:docs');
+  assert.equal((await tools.listPastFailures.run({ workType: 'docs' }, ctx())).cite, 'c1:failures:docs');
+});
+
 test('list_past_failures returns bad outcomes only, newest first, cited', async () => {
   const out = await makeTools({ jira: null, route, store: fakeStore(probation) }).listPastFailures.run({ workType: 'migration' }, ctx());
   assert.deepEqual(out.failures.map((f) => f.workItem), ['T-4', 'T-2']);
@@ -80,7 +98,7 @@ test('list_past_failures returns bad outcomes only, newest first, cited', async 
 test('record_outcome_signal adds one signal, reads it back, and a retry adds nothing', async () => {
   const store = fakeStore(probation);
   const tool = makeTools({ jira: null, route, store }).recordOutcomeSignal;
-  const args = { agentId: 'bot', workType: 'migration', type: 'reopened', workItem: 'T-5', evidence: 'T-5 moved from Done to In Progress by Lee.' };
+  const args = { agentId: 'bot', workType: 'migration', type: 'reopened', workItem: 'TNR-1', evidence: 'T-5 moved from Done to In Progress by Lee.' };
   const out = await tool.run(args, ctx());
   await tool.run(args, ctx()); // same idempotencyKey
   assert.equal(store.recs['bot:migration'].signals.length, 6);
@@ -91,7 +109,8 @@ test('record_outcome_signal adds one signal, reads it back, and a retry adds not
 test('propose_level_change applies the approved level until a newer signal', async () => {
   const store = fakeStore(probation);
   const tools = makeTools({ jira: null, route, store });
-  const out = await tools.proposeLevelChange.run({ agentId: 'bot', workType: 'migration', level: 'Supervised', reason: 'Both reverts were spec problems.' }, ctx());
+  const out = await tools.proposeLevelChange.run({ agentId: 'bot', workType: 'migration', level: 'Supervised', reason: 'Both reverts were spec problems.' }, ctx({ approvedBy: 'lead-1' }));
+  assert.equal(store.ovr['bot:migration'].by, 'lead-1');
   assert.deepEqual([out.changed, out.from, out.to], [true, 'Probation', 'Supervised']);
   const rec = await tools.getAgentRecord.run({ agentId: 'bot', workType: 'migration' }, ctx());
   assert.deepEqual([rec.level, rec.computedLevel], ['Supervised', 'Probation']);
@@ -132,11 +151,20 @@ test('an agent-written signal does not end an approved level; a retry does not r
   const tools = makeTools({ jira: null, route, store });
   const args = { agentId: 'bot', workType: 'migration', level: 'Supervised', reason: 'Spec problems.' };
   await tools.proposeLevelChange.run(args, ctx());
-  await tools.recordOutcomeSignal.run({ agentId: 'bot', workType: 'migration', type: 'reverted', workItem: 'T-8', evidence: 'x' }, ctx({ idempotencyKey: 'r1:c2' }));
+  await tools.recordOutcomeSignal.run({ agentId: 'bot', workType: 'migration', type: 'reverted', workItem: 'TNR-1', evidence: 'x' }, ctx({ idempotencyKey: 'r1:c2' }));
   store.recs['bot:migration'].signals.at(-1).at = '2026-11-14T00:00:00Z';
   assert.equal((await store.record('bot', 'migration')).level, 'Supervised');
   // An observed signal ends it; the retried approval (same key) must not bring it back.
   await store.addSignal({ agentId: 'bot', workType: 'migration', type: 'reopened', issueKey: 'T-9', at: '2026-11-15T00:00:00Z' });
   await tools.proposeLevelChange.run(args, ctx());
   assert.equal((await store.record('bot', 'migration')).level, 'Probation');
+});
+
+test('write tools refuse another agent, work type or work item', async () => {
+  const tools = makeTools({ jira: null, route, store: fakeStore(probation) });
+  const base = { agentId: 'bot', workType: 'migration', type: 'reopened', workItem: 'TNR-1', evidence: 'x' };
+  await assert.rejects(tools.recordOutcomeSignal.run({ ...base, agentId: 'other' }, ctx()), /this run's agent/);
+  await assert.rejects(tools.recordOutcomeSignal.run({ ...base, workType: 'docs' }, ctx()), /this run's work type/);
+  await assert.rejects(tools.recordOutcomeSignal.run({ ...base, workItem: 'TNR-2' }, ctx()), /this run's work item/);
+  await assert.rejects(tools.proposeLevelChange.run({ agentId: 'other', workType: 'migration', level: 'Trusted', reason: 'x' }, ctx()), /this run's agent/);
 });

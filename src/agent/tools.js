@@ -15,6 +15,14 @@ function inScope(key, ctx) {
   const project = String(ctx.input?.issueKey ?? ctx.input?.projectKey ?? '').split('-')[0];
   if (!project || String(key).split('-')[0] !== project) throw new Error(`${key} is outside this run's project${project ? ` (${project})` : ''}.`);
 }
+// Writes may only touch the agent, work type and work item the run is about. A model steered by
+// work item text gets an error back instead of a proposal against someone else.
+function sameTarget({ agentId, workType, workItem }, ctx) {
+  const i = ctx.input ?? {};
+  if (agentId !== i.agentId) throw new Error(`agentId must be this run's agent (${i.agentId}).`);
+  if (workType !== i.workType) throw new Error(`workType must be this run's work type (${i.workType}).`);
+  if (workItem !== undefined && workItem !== i.issueKey) throw new Error(`workItem must be this run's work item (${i.issueKey}).`);
+}
 const trim = (s, n) => (String(s ?? '').length > n ? `${String(s).slice(0, n)}…` : String(s ?? ''));
 
 // ADF -> plain text.
@@ -72,6 +80,24 @@ export function makeTools({ jira, route, store }) {
     },
   };
 
+  const getWorkItemComments = {
+    name: 'get_work_item_comments',
+    description: 'Read the latest comments on one Jira work item, newest first: who wrote what, and when. People often say here why they reopened or took over work.',
+    effect: 'read',
+    schema: { type: 'object', properties: { key: KEY }, required: ['key'], additionalProperties: false },
+    async run({ key }, ctx) {
+      inScope(key, ctx);
+      const page = await jira(ctx.asApp(), route`/rest/api/3/issue/${key}/comment?orderBy=-created&maxResults=20`);
+      const comments = (page.comments ?? []).map((c) => ({
+        at: c.created,
+        by: c.author?.displayName ?? null,
+        byApp: c.author?.accountType === 'app', // Tenure's own comments and other bots
+        text: trim(adfText(c.body).trim(), 800),
+      }));
+      return { cite: ctx.cite(key), key, comments };
+    },
+  };
+
   const getAgentRecord = {
     name: 'get_agent_record',
     description: "Read one agent's Tenure record for a work type: level, the level the numbers alone give, summary and the latest outcome signals.",
@@ -85,6 +111,7 @@ export function makeTools({ jira, route, store }) {
     async run({ agentId, workType }, ctx) {
       const r = await store.record(agentId, workType);
       return {
+        cite: ctx.cite(`record:${workType}`), // cite this when you state the agent's level or record
         agentId,
         agentName: r.agentName ?? null,
         workType,
@@ -109,7 +136,7 @@ export function makeTools({ jira, route, store }) {
         .sort((a, b) => String(b.at).localeCompare(String(a.at)))
         .slice(0, 15)
         .map((s) => ({ ...(s.issueKey ? { cite: ctx.cite(s.issueKey) } : {}), agentId: s.agentId, agent: s.agent, outcome: s.type, workItem: s.issueKey ?? null, note: trim(s.note, 300), at: s.at }));
-      return { workType, failures };
+      return { cite: ctx.cite(`failures:${workType}`), workType, failures };
     },
   };
 
@@ -131,8 +158,9 @@ export function makeTools({ jira, route, store }) {
       additionalProperties: false,
     },
     async run({ agentId, agentName, workType, type, workItem, evidence }, ctx) {
+      sameTarget({ agentId, workType, workItem }, ctx);
       // The runtime keeps idempotencyKey stable across retries, so a retried step adds nothing.
-      await store.addSignal({ agentId, agentName, workType, type, issueKey: workItem, note: trim(evidence, 300), evidence: trim(evidence, 600), id: ctx.idempotencyKey, source: 'agent' });
+      await store.addSignal({ agentId, agentName, workType, type, issueKey: workItem, note: trim(evidence, 300), evidence: trim(evidence, 600), id: ctx.idempotencyKey, source: 'agent', ...(ctx.approvedBy ? { approvedBy: ctx.approvedBy } : {}) });
       const r = await store.record(agentId, workType);
       return { cite: ctx.cite(workItem), recorded: true, readBack: summary(r, workType), level: r.level, samples: r.samples };
     },
@@ -154,14 +182,14 @@ export function makeTools({ jira, route, store }) {
       additionalProperties: false,
     },
     async run({ agentId, workType, level, reason }, ctx) {
+      sameTarget({ agentId, workType }, ctx);
       const before = await store.record(agentId, workType);
       if (before.level === level) return { changed: false, readBack: `Already ${level}.` };
-      // This runs only after the runtime's approval gate. The run record keeps who approved;
-      // the contract's ctx has no approver field, so the ledger stores the run ID instead.
-      const after = await store.setLevelOverride(agentId, workType, { level, reason: trim(reason, 600), by: `run:${ctx.runId}`, id: ctx.idempotencyKey });
+      // This runs only after the runtime's approval gate; ctx.approvedBy is who approved it.
+      const after = await store.setLevelOverride(agentId, workType, { level, reason: trim(reason, 600), by: ctx.approvedBy ?? `run:${ctx.runId}`, id: ctx.idempotencyKey });
       return { changed: true, from: before.level, to: after.level, readBack: summary(after, workType) };
     },
   };
 
-  return { getWorkItem, getWorkItemHistory, getAgentRecord, listPastFailures, recordOutcomeSignal, proposeLevelChange };
+  return { getWorkItem, getWorkItemHistory, getWorkItemComments, getAgentRecord, listPastFailures, recordOutcomeSignal, proposeLevelChange };
 }

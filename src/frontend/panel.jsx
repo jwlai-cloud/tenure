@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import ForgeReconciler, { Text, Stack, Inline, Button, SectionMessage, Spinner, Heading, Lozenge, Em } from '@forge/react';
 import { invoke } from '@forge/bridge';
+import { AgentTimeline } from '@codegeist/agent/timeline.jsx';
 
 const APPEARANCE = { Probation: 'removed', Supervised: 'moved', Trusted: 'success' };
 const LABEL = { completed: 'Done', merged_clean: 'Merged clean', changes_requested: 'Sent back', reopened: 'Reopened', taken_over: 'Taken over', reverted: 'Reverted', build_failed: 'Broke build' };
@@ -8,12 +9,41 @@ const LABEL = { completed: 'Done', merged_clean: 'Merged clean', changes_request
 const App = () => {
   const [state, setState] = useState(null);
   const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [decideError, setDecideError] = useState(null);
   const load = () => invoke('getPanel').then(setState).catch((e) => setError(e.message ?? String(e)));
   useEffect(() => void load(), []);
 
+  // Poll while a review is working.
+  // Stops after about 2 minutes; a failed poll keeps what is shown.
+  const working = (state?.reviews ?? []).some((v) => ['queued', 'running'].includes(v.status));
+  useEffect(() => {
+    if (!working) return undefined;
+    let polls = 0;
+    const timer = setInterval(() => {
+      if (++polls > 30) return clearInterval(timer);
+      invoke('getPanel').then(setState).catch(() => {});
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [working]);
+
+  const decide = async (name, runId, callId) => {
+    setBusy(true);
+    setDecideError(null);
+    try {
+      const reviews = await invoke(name, { runId, callId });
+      setState((s) => ({ ...s, reviews }));
+      setTimeout(load, 3000);
+    } catch (e) {
+      setDecideError(e.message ?? String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (error) return <SectionMessage appearance="error" title="Tenure could not load"><Text>{error}</Text></SectionMessage>;
   if (!state) return <Spinner label="Loading" />;
-  const { record, workType, assignee, peers, run } = state;
+  const { record, workType, assignee, peers, run, reviews = [] } = state;
 
   return (
     <Stack space="space.150">
@@ -46,6 +76,15 @@ const App = () => {
           <Text>{assignee ? `${assignee.name} is a person, so Tenure has no record to show.` : 'Assign this work item to an AI agent to see its track record.'} Work type: {workType}.</Text>
         </SectionMessage>
       )}
+
+      {reviews.map((v) => (
+        <Stack key={v.runId} space="space.100">
+          <Heading as="h4">Outcome review: {v.event === 'taken_over' ? 'taken over by a person' : 'reopened'}</Heading>
+          {v.answer?.summary && <Text>{v.answer.summary}</Text>}
+          <AgentTimeline view={v} busy={busy} onApprove={(callId) => decide('approveReview', v.runId, callId)} onReject={(callId) => decide('rejectReview', v.runId, callId)} />
+        </Stack>
+      ))}
+      {decideError && <SectionMessage appearance="error" title="Could not save your decision"><Text>{decideError}</Text></SectionMessage>}
 
       {run?.outcome && (
         <Stack space="space.050">

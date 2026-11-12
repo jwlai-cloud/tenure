@@ -203,10 +203,13 @@ export function createAgent({
       callId: call.callId,
       input: run.input,
       idempotencyKey: `${run.id}:${call.callId}`,
+      approvedBy: call.decidedBy ?? null, // accountId of the approver; null when the policy allowed the call
       asApp: () => api.asApp(),
-      // Steps run in a queue consumer, where Forge has no user session (401 AUTH_TYPE_UNAVAILABLE, checked 2026-11-12).
+      // Steps run in a queue consumer with no user session, so this is offline impersonation of the person
+      // who started the run. The app's scopes need allowImpersonation: true (shared ADR 0009).
       asUser: () => {
-        throw new Error('asUser() is not available in agent steps: use asApp()');
+        if (!run.startedBy) throw new Error('this run has no user (startedBy): use asApp()');
+        return api.asUser(run.startedBy);
       },
       // Tokens become citable only once the model has received them (see toolStep).
       cite: (id) => {
@@ -249,7 +252,7 @@ export function createAgent({
 
     const toolCalls = msg.tool_calls ?? [];
     // Forge rejects an empty text block, so a turn with only tool calls gets no text part.
-    msgs.push({ role: 'assistant', content: textOf(msg.content) || [], ...(toolCalls.length && { tool_calls: toolCalls }) });
+    msgs.push({ role: 'assistant', content: textOf(msg.content).trim() ? textOf(msg.content) : [], ...(toolCalls.length && { tool_calls: toolCalls }) });
     run.calls = toolCalls.map((tc, i) => (i < MAX_CALLS_PER_TURN ? planCall(run, tc) : { callId: `c${++run.callCount}`, id: tc.id, name: tc.function?.name, state: 'error', error: `at most ${MAX_CALLS_PER_TURN} tool calls per turn` }));
     event(run, 'model', {
       model: run.model, ms: now() - t0, tokensIn: usage.in, tokensOut: usage.out, costUsd: costUsd(run.model, usage),
@@ -371,6 +374,7 @@ export function createAgent({
     tools,
 
     async start({ goal, input = {}, startedBy = null, model: runModel }) {
+      if (startedBy !== null && (typeof startedBy !== 'string' || !startedBy)) throw new Error('startedBy must be an account ID string from the Forge context');
       if (!startedBy && hasWrites && !canApprove) throw new Error('a run without startedBy needs a canApprove option, or nobody can approve its writes');
       const run = {
         id: newRunId(now()),

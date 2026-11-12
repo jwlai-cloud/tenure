@@ -28,12 +28,8 @@ function withTimeout(promise, ms) {
 }
 
 // On Forge a FAIL_IF_EXISTS clash is code KEY_CONFLICT, HTTP 409 (checked 2026-11-12).
-// Any KVS API error on a slot write counts as "taken", except 5xx and errors with no HTTP response
-// (network). A wrong guess then ends at "daily cap reached", never at a thrown error.
-export const isTaken = (e) => {
-  const status = e?.responseDetails?.status;
-  return typeof status === 'number' ? status < 500 : /EXIST|CONFLICT/i.test(String(e?.code ?? ''));
-};
+// Anything else (400, 401, 5xx, network) is a real fault and is rethrown.
+export const isTaken = (e) => e?.code === 'KEY_CONFLICT' || e?.responseDetails?.status === 409 || /EXIST|CONFLICT/i.test(String(e?.code ?? ''));
 
 /**
  * claimDailySlot(store, { cap }) -> true if this call may go ahead.

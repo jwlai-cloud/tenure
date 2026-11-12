@@ -1,0 +1,82 @@
+// The Outcome Reviewer on Forge (issue #10): the shared agent runtime with Tenure's tools.
+// Runs start from the Jira trigger; each step is a queue job; a project admin approves writes.
+import { chat } from '@forge/llm';
+import { kvs, WhereConditions } from '@forge/kvs';
+import { Queue } from '@forge/events';
+import api, { route } from '@forge/api';
+import { createAgent, timelineRows } from '@codegeist/agent';
+import { makeTools } from './tools.js';
+import { reviewerConfig, reviewGoal } from './reviewer.js';
+import { jira } from '../atlassian.js';
+import * as store from '../store.js';
+
+// Approving changes an agent's standing, so only a project admin or a Jira admin may.
+// (On the dev site the project lead and site admin has ADMINISTER but not ADMINISTER_PROJECTS.)
+// This runs inside the approve/reject resolver, where asUser() is the person clicking.
+export const mayApprove = (perms) => perms?.ADMINISTER_PROJECTS?.havePermission === true || perms?.ADMINISTER?.havePermission === true;
+
+async function canApprove({ run }) {
+  const projectKey = String(run.input?.issueKey ?? '').split('-')[0];
+  if (!projectKey) return false;
+  try {
+    const p = await jira(api.asUser(), route`/rest/api/3/mypermissions?projectKey=${projectKey}&permissions=ADMINISTER_PROJECTS,ADMINISTER`);
+    return mayApprove(p?.permissions);
+  } catch (e) {
+    console.warn(`permission check failed: ${e.message}`);
+    return false;
+  }
+}
+
+export const reviewer = createAgent({
+  ...reviewerConfig(Object.values(makeTools({ jira, route, store })), { canApprove }),
+  chat,
+  kvs,
+  api,
+  queue: new Queue({ key: 'agent-steps' }),
+});
+
+const onceKey_ = (input, onceKey) => `review-once:${input.issueKey}:${onceKey}`;
+
+// One key per run, listed by prefix: no shared list to race on. Run IDs sort newest first.
+const runKey = (issueKey, runId) => `reviews:${issueKey}:${runId}`;
+
+// input: { issueKey, agentId, agentName, workType, event: 'reopened' | 'taken_over' }
+// `onceKey` names the event; a second delivery of the same event starts nothing.
+// -> runId, or null when this event already has a review.
+export async function startReview(input, onceKey) {
+  try {
+    await kvs.set(onceKey_(input, onceKey), true, { keyPolicy: 'FAIL_IF_EXISTS', ttl: { value: 30, unit: 'DAYS' } });
+  } catch (e) {
+    console.log(`review already started for ${input.issueKey} ${onceKey}: ${e.message}`);
+    return null;
+  }
+  let runId;
+  try {
+    ({ runId } = await reviewer.start({ goal: reviewGoal(input), input })); // throws if the first step can't be queued
+  } catch (e) {
+    await kvs.delete(onceKey_(input, onceKey)).catch(() => {}); // let a later delivery try again
+    throw e;
+  }
+  await kvs.set(runKey(input.issueKey, runId), { at: new Date().toISOString(), event: input.event }).catch((e) => console.warn(`could not list run ${runId}: ${e.message}`));
+  return runId;
+}
+
+async function runIds(issueKey, limit) {
+  const res = await kvs.query().where('key', WhereConditions.beginsWith(`reviews:${issueKey}:`)).limit(limit).getMany();
+  return res.results.map((r) => r.key.slice(`reviews:${issueKey}:`.length));
+}
+
+// The latest reviews of one work item, as timeline views for the record card.
+export async function reviewsFor(issueKey, limit = 2) {
+  const views = [];
+  for (const runId of await runIds(issueKey, limit)) {
+    const run = await reviewer.get(runId);
+    if (run) views.push({ runId, event: run.input?.event ?? null, ...timelineRows(run, await reviewer.trace(runId)), answer: run.answer ?? null });
+  }
+  return views;
+}
+
+// A run belongs to a work item if it was started for it. Guards approve/reject by run ID.
+export async function runBelongsTo(issueKey, runId) {
+  return Boolean(await kvs.get(runKey(issueKey, runId)));
+}
