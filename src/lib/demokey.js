@@ -3,23 +3,21 @@
 export const DEMO_NAME = 'Tenure Demo';
 export const CANDIDATES = ['TNR', 'TNRD', 'TNR2', 'TNR3'];
 
-// A project counts as Tenure's demo only if its name says so. Anyone else's TNR is left alone.
-export const isOurs = (project) => String(project?.name ?? '').startsWith(DEMO_NAME);
+// A project counts as Tenure's demo only with exactly the name Tenure gives it.
+export const isOurs = (project) => {
+  const name = String(project?.name ?? '');
+  return name === DEMO_NAME || /^Tenure Demo \([A-Z0-9]+\)$/.test(name);
+};
 
 /**
- * existing: { [key]: project | null } for each candidate (null = no such project).
- * takenNames: names of projects already on the site.
- * -> { key, create, name } or null when every candidate is someone else's project.
+ * existing: { [key]: project | null } for every candidate (null = Jira says there is no such project,
+ * which also covers projects the user can't see).
+ * -> { reuse: key } for the first candidate that is ours, else { create: [{ key, names }] } in order:
+ *    each free key with the names to try. Jira refuses a create whose key or name is taken, and the
+ *    caller moves on to the next name, then the next key.
  */
-export function chooseDemoProject(candidates, existing, takenNames = []) {
-  for (const key of candidates) {
-    const p = existing[key];
-    if (p && isOurs(p)) return { key, create: false, name: p.name };
-    if (!p) {
-      const names = new Set(takenNames);
-      const name = !names.has(DEMO_NAME) ? DEMO_NAME : `${DEMO_NAME} (${key})`;
-      return names.has(name) ? null : { key, create: true, name };
-    }
-  }
-  return null;
+export function planDemoProject(candidates, existing) {
+  const ours = candidates.find((k) => existing[k] && isOurs(existing[k]));
+  if (ours) return { reuse: ours };
+  return { create: candidates.filter((k) => existing[k] === null).map((key) => ({ key, names: [DEMO_NAME, `${DEMO_NAME} (${key})`] })) };
 }

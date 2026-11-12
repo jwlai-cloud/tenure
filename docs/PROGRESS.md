@@ -2,8 +2,9 @@
 
 ## 2026-11-12 — #12 prep: Load demo data on a site with existing projects
 
-- Load demo data reuses a project only if its name starts with "Tenure Demo". Someone else's TNR is left alone, and the next free key of TNR, TNRD, TNR2 and TNR3 is used. If the name "Tenure Demo" is taken, the project is named "Tenure Demo (KEY)". The chosen key is remembered for the later steps, the home page and the Bitbucket setup.
+- Load demo data reuses a project only if its name is exactly "Tenure Demo" or "Tenure Demo (KEY)". Someone else's TNR is left alone, and the next free key of TNR, TNRD, TNR2 and TNR3 is used. If the name "Tenure Demo" is taken, the project is named "Tenure Demo (KEY)". The chosen key is remembered for the later steps, the home page and the Bitbucket setup.
 - `src/lib/demokey.js` with 5 tests (67 in total).
+- After review: the stored key is tried first and all candidates are looked up, so Tenure's own demo on a later key wins over a free earlier one. A project counts as Tenure's only with the exact name. A create refused with 400 (key or name taken, including private projects that look free) moves to the next name, then the next key. The name search is gone.
 - Checked on the dev site: TNR, Tenure's own demo, was reused; TNR-14 to TNR-16 created; gate already on.
 - Not checked on the site: someone else's TNR, and the name taken under another key. Both are unit-tested; recreating them means renaming real projects.
 - Found along the way: a build of `main` without the runtime sync (#41) rendered blank UI Kit pages here ("Cannot use 'import.meta' outside a module" in the frame). With #41's vendor/agent it renders. Merge #41 first.

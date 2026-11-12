@@ -1,23 +1,28 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chooseDemoProject, CANDIDATES } from './demokey.js';
+import { planDemoProject, isOurs, CANDIDATES } from './demokey.js';
 
-test('fresh site: TNR named Tenure Demo', () => {
-  assert.deepEqual(chooseDemoProject(CANDIDATES, { TNR: null }), { key: 'TNR', create: true, name: 'Tenure Demo' });
+const all = (over) => Object.fromEntries(CANDIDATES.map((k) => [k, null]).map(([k, v]) => [k, k in over ? over[k] : v]));
+
+test('fresh site: create on TNR, Tenure Demo first', () => {
+  assert.deepEqual(planDemoProject(CANDIDATES, all({})).create[0], { key: 'TNR', names: ['Tenure Demo', 'Tenure Demo (TNR)'] });
 });
 
-test('our demo already there: reuse it', () => {
-  assert.deepEqual(chooseDemoProject(CANDIDATES, { TNR: { name: 'Tenure Demo' } }), { key: 'TNR', create: false, name: 'Tenure Demo' });
+test('our demo on a later key wins over a free earlier key (no second demo project)', () => {
+  assert.deepEqual(planDemoProject(CANDIDATES, all({ TNRD: { name: 'Tenure Demo' } })), { reuse: 'TNRD' });
 });
 
-test("someone else's TNR is left alone: next free key", () => {
-  assert.deepEqual(chooseDemoProject(CANDIDATES, { TNR: { name: 'Treasury' }, TNRD: null }), { key: 'TNRD', create: true, name: 'Tenure Demo' });
+test("someone else's TNR is skipped; later free keys are offered in order", () => {
+  assert.deepEqual(planDemoProject(CANDIDATES, all({ TNR: { name: 'Treasury' } })).create.map((c) => c.key), ['TNRD', 'TNR2', 'TNR3']);
 });
 
-test('the name is taken by another key: name carries the key', () => {
-  assert.deepEqual(chooseDemoProject(CANDIDATES, { TNR: null }, ['Tenure Demo']), { key: 'TNR', create: true, name: 'Tenure Demo (TNR)' });
+test('only the exact names count as ours', () => {
+  assert.equal(isOurs({ name: 'Tenure Demo' }), true);
+  assert.equal(isOurs({ name: 'Tenure Demo (TNRD)' }), true);
+  assert.equal(isOurs({ name: 'Tenure Demos' }), false);
+  assert.equal(isOurs({ name: 'Tenure Demo Foo' }), false);
 });
 
-test('every candidate taken by others: null', () => {
-  assert.equal(chooseDemoProject(CANDIDATES, { TNR: { name: 'a' }, TNRD: { name: 'b' }, TNR2: { name: 'c' }, TNR3: { name: 'd' } }), null);
+test('every key taken by others: nothing to create', () => {
+  assert.deepEqual(planDemoProject(CANDIDATES, all({ TNR: { name: 'a' }, TNRD: { name: 'b' }, TNR2: { name: 'c' }, TNR3: { name: 'd' } })), { create: [] });
 });

@@ -2,7 +2,7 @@
 // Safe to run twice: the seeded history is replaced, work items are added again.
 import { asUser, route, jira } from './atlassian.js';
 import { addSignal, clearAgent, getMeta, setMeta } from './store.js';
-import { chooseDemoProject, isOurs, CANDIDATES, DEMO_NAME } from './lib/demokey.js';
+import { planDemoProject, CANDIDATES } from './lib/demokey.js';
 import { findTestAgent, TEST_AGENT_NAME } from './tenure.js';
 import { addGate } from './lib/gate.js';
 
@@ -47,29 +47,39 @@ const ISSUES = [
   },
 ];
 
-// Step 1: the demo project. Reuses Tenure's own demo project, never someone else's TNR, and picks a
-// free key and name when they are taken (#12). The key is remembered for the later steps.
+// Step 1: the demo project. Reuses Tenure's own demo project (the stored key first), never someone
+// else's, and otherwise creates one on the first key and name Jira accepts (#12).
 export async function demoProject({ accountId }) {
   const user = asUser();
-  const candidates = [...new Set([PROJECT_KEY, ...CANDIDATES])];
+  const stored = await getMeta('demoProjectKey');
+  const candidates = [...new Set([stored, PROJECT_KEY, ...CANDIDATES].filter(Boolean))];
   const existing = {};
   for (const key of candidates) {
     existing[key] = await jira(user, route`/rest/api/3/project/${key}`).catch((e) => {
-      if (e.status === 404) return null;
+      if (e.status === 404) return null; // no such project, or one this user can't see: create will tell
       throw e;
     });
-    if (!existing[key] || isOurs(existing[key])) break; // the first usable key decides
   }
-  const found = await jira(user, route`/rest/api/3/project/search?query=${DEMO_NAME}&maxResults=50`).catch(() => ({ values: [] }));
-  const choice = chooseDemoProject(candidates, existing, (found.values ?? []).map((p) => p.name));
-  if (!choice) throw new Error(`Projects ${candidates.join(', ')} are all in use. Rename one, or ask us for another key.`);
-  if (choice.create) {
-    await jira(user, route`/rest/api/3/project`, {
-      body: { key: choice.key, name: choice.name, projectTypeKey: 'software', projectTemplateKey: 'com.pyxis.greenhopper.jira:gh-simplified-kanban-classic', leadAccountId: accountId },
-    });
+  const plan = planDemoProject(candidates, existing);
+  if (plan.reuse) {
+    await setMeta('demoProjectKey', plan.reuse);
+    return { projectKey: plan.reuse, created: false, name: existing[plan.reuse].name };
   }
-  await setMeta('demoProjectKey', choice.key);
-  return { projectKey: choice.key, created: choice.create, name: choice.name };
+  for (const { key, names } of plan.create) {
+    for (const name of names) {
+      try {
+        await jira(user, route`/rest/api/3/project`, {
+          body: { key, name, projectTypeKey: 'software', projectTemplateKey: 'com.pyxis.greenhopper.jira:gh-simplified-kanban-classic', leadAccountId: accountId },
+        });
+        await setMeta('demoProjectKey', key);
+        return { projectKey: key, created: true, name };
+      } catch (e) {
+        if (e.status !== 400) throw e; // 400: key or name already taken; try the next
+        console.log(`demo project ${key} "${name}" refused: ${e.message.slice(0, 200)}`);
+      }
+    }
+  }
+  throw new Error(`Could not create the demo project: keys ${candidates.join(', ')} are all in use. Rename or delete one of them, then load demo data again.`);
 }
 
 // The demo project's key, as chosen by step 1 (TNR until then).
