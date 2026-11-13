@@ -6,7 +6,7 @@
 - From Claude Code, on TNR-8:
   - `get_mission_brief` → goal, 2 constraints, 2 past failures (TNR-102, TNR-104), the cited agent brief.
   - `check_autonomy` (agentName `Claude Code`, action `merge`) → `require_review`, Supervised, 0 migration outcomes.
-  - `report_run` → `recorded: true`.
+  - `report_run` → `recorded: true` (stored a run record and posted a comment on TNR-8).
 - `forge logs` showed one line per call, e.g. `tool check_autonomy TNR-8 action=merge agent=Claude Code -> require_review`.
 - Tool names carry the environment suffix on development (`check-autonomy_development`). README MCP section updated.
 - Not checked: the production endpoint (no production install yet), and a client other than Claude Code.

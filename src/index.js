@@ -77,7 +77,7 @@ resolver.define('demoGate', async ({ context }) => {
 
 export const handler = resolver.getDefinitions();
 
-// One function behind the three MCP tools. Runs with the calling user's permissions.
+// One function behind the five Rovo/MCP tools. Runs with the calling user's permissions.
 export async function actions(payload, context) {
   const moduleKey = payload?.context?.moduleKey ?? context?.moduleKey ?? '';
   const issueKey = String(payload?.issueKey ?? payload?.context?.jira?.issueKey ?? '').trim().toUpperCase();
