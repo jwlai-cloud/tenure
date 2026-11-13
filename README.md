@@ -51,11 +51,23 @@ Bitbucket can't block a merge from Tenure without a second app, so at merge time
 
 ## For outside agents (optional)
 
-Tenure's three tools (`get_mission_brief`, `check_autonomy`, `report_run`) are exposed over MCP at `https://mcp.atlassian.com/forge/47403e71-6558-40da-96bb-0002c29131d5`.
+Tenure's tools are exposed over MCP at `https://mcp.atlassian.com/forge/47403e71-6558-40da-96bb-0002c29131d5`: `get_mission_brief`, `check_autonomy`, `report_run`, plus the reviewer's read tools `get_work_item_history` and `get_work_item_comments`. Every call runs with the signed-in user's Jira permissions.
 
 1. A site admin turns on the tools: Atlassian Administration → Apps → Sites → your site → Connected apps → Tenure → expose tools via the external MCP endpoint. This is off by default and in Preview.
-2. Add the endpoint to your MCP client (for example Claude Code) and sign in when asked.
+2. Add the endpoint to your MCP client and sign in when asked. For Claude Code, in `.mcp.json`:
+
+   ```json
+   { "mcpServers": { "tenure": { "type": "http", "url": "https://mcp.atlassian.com/forge/47403e71-6558-40da-96bb-0002c29131d5" } } }
+   ```
+
+   Tools from a non-production install carry the environment in their name, for example `check-autonomy_development`.
 3. Give your agent `skill/skill.md`. It tells the agent to ask before risky steps and follow the answer.
+
+Checked from Claude Code on 13 Nov 2026 against TNR-8 (a migration work item):
+
+- `get_mission_brief` returned the goal, constraints, past failures and the agent-written brief.
+- `check_autonomy` with `agentName: "Claude Code"` and `action: "merge"` returned `require_review`: Claude Code has no migration history, so it is Supervised by default.
+- `report_run` returned `recorded: true`.
 
 ## Develop
 
