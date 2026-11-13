@@ -1,5 +1,15 @@
 # Tenure progress
 
+## 2026-11-13 — #22: first real Bitbucket delivery
+
+- The user added the webhook on `one-atlas-vzzq/pump-firmware` (push, PR merged, changes request created, build status) and merged a test PR on branch `TNR-8-add-index`.
+- `forge logs`: `pullrequest:fulfilled` → `bitbucket signal merged_clean for Tenure Test Agent on TNR-8 (PR #3)`. An earlier PR #2 named no TNR work item and was skipped, as designed.
+- Real payload fields confirmed: `pullrequest` carries `id, title, state, merge_commit, author, destination, …` (it also has `source`); `repo:push` has `push, repository, actor`. These match what `src/lib/bitbucket.js` reads.
+- Live eval (13 Nov, runtime 34b59ff, verdict tool): **8/10, $0.81**.
+  - 9: behaviour right, but the answer doesn't name HR-7.
+  - 10: never ran; Forge's 500k tokens/minute limit was hit while scenarios ran back to back.
+- Not checked yet: `changes_requested`, `reverted` and `build_failed` from real events (tested with signed test posts only).
+
 ## 2026-11-12 — issue #19: scope review
 
 - PRD scope rewritten around the demo moment: an agent with a broken migration is blocked, and a reopen is reviewed and approved.
