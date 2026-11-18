@@ -9,7 +9,7 @@ import { Queue } from '@forge/events';
 import { liveEvalHandlers } from '@codegeist/agent/evals.js';
 import { makeTools } from './agent/tools.js';
 import { reviewerConfig } from './agent/reviewer.js';
-import { scenarios } from '../evals/scenarios.js';
+import { scenarios, checks } from '../evals/scenarios.js';
 
 // Fixtures replace every tool's run in evals, so the deps are never used.
 // The model-call counter is shared with real reviews. A higher cap lets a full eval run finish,
@@ -22,7 +22,7 @@ const evals = liveEvalHandlers({
   chat,
   kvs,
   queue: new Queue({ key: 'live-evals' }),
-  checks: (s) => ({ failures: (r) => s.verify?.(r) ?? [] }), // Tenure's own checks: verdict, writes, level
+  checks, // Tenure's own checks: verdict, writes, level
 });
 
 export const liveEvals = (req) => evals.trigger(req); // ?scenario=n&start=<nonce> queues; ?scenario=n polls

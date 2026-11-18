@@ -318,3 +318,6 @@ export const scenarios = [
     ],
   },
 ];
+
+// Tenure's own checks for the shared live-eval handler (hub #37): each scenario's verify().
+export const checks = (s) => ({ failures: (r) => s.verify?.(r) ?? [] });

@@ -1,5 +1,22 @@
 # Tenure progress
 
+## 2026-11-18 — runtime sync (hub 74806f4)
+
+- `vendor/agent` synced to hub 74806f4: queue-push backoff, `sweep()`, live evals that queue and poll, and the app-checks hook (hub #37, written from this sync).
+- **Sweep:** an `agent-sweep` scheduled trigger every 5 minutes runs `sweep()` for the reviewer and for the mission-brief agent. One failing doesn't stop the other.
+- **Waiting for the queue:**
+  - Reviews and briefs start from Jira triggers, so the first queue push now retries after 2, 5 and 15 s.
+  - If every push fails, the run waits for the sweep. The panel then says "Waiting for the queue… click Refresh" instead of "Preparing…".
+- **Live evals:** the trigger queues a scenario and a 300 s consumer runs it. Results are in KVS under `evals:status:<n>`. Each scenario's `verify` (verdict, writes, approved level) now runs live too; before this hub fix the shared handler would have skipped it.
+- `score.test.js` now says why a completion that settles after a lead's approval ends it (coordinator: keep; demoting is the safe direction).
+- **Checked:**
+  - `npm test` 69/69, including a test that a wrong verdict fails a live result.
+  - `forge lint` clean.
+  - Deployed to dev; the Tenure page and the TNR-8 panel render.
+- **Not checked:**
+  - A live eval run: the sprint-end eval on 25 Nov will exercise it.
+  - The sweep re-pushing a stuck run: none were stuck, and the sweep logs only when it pushes.
+
 ## 2026-11-18 — #43: blank UI Kit pages after a deploy
 
 - Reproduced on the dev site. After a deploy with only docs changed, the Tenure global page was stuck on Jira's loading bar. The TNR-8 panel rendered fine.
