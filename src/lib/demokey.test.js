@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { planDemoProject, isOurs, CANDIDATES } from './demokey.js';
+import { planDemoProject, isOurs, pickIssueType, CANDIDATES } from './demokey.js';
 
 const all = (over) => Object.fromEntries(CANDIDATES.map((k) => [k, null]).map(([k, v]) => [k, k in over ? over[k] : v]));
 
@@ -25,4 +25,13 @@ test('only the exact names count as ours', () => {
 
 test('every key taken by others: nothing to create', () => {
   assert.deepEqual(planDemoProject(CANDIDATES, all({ TNR: { name: 'a' }, TNRD: { name: 'b' }, TNR2: { name: 'c' }, TNR3: { name: 'd' } })), { create: [] });
+});
+
+test('pickIssueType: Task by name, else the first standard type, never an epic or sub-task (#11)', () => {
+  const epic = { id: '1', name: 'Epic', hierarchyLevel: 1 };
+  const sub = { id: '2', name: 'Subtask', subtask: true, hierarchyLevel: -1 };
+  assert.equal(pickIssueType([epic, sub, { id: '3', name: 'Story', hierarchyLevel: 0 }, { id: '4', name: 'Task', hierarchyLevel: 0 }]).id, '4');
+  assert.equal(pickIssueType([epic, sub, { id: '5', name: 'Tâche', hierarchyLevel: 0 }]).id, '5'); // a French site
+  assert.equal(pickIssueType([epic, sub]), null);
+  assert.equal(pickIssueType(undefined), null);
 });

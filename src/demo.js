@@ -2,7 +2,7 @@
 // Safe to run twice: the seeded history is replaced, work items are added again.
 import { asUser, route, jira } from './atlassian.js';
 import { addSignal, clearAgent, getMeta, setMeta } from './store.js';
-import { planDemoProject, CANDIDATES } from './lib/demokey.js';
+import { planDemoProject, pickIssueType, CANDIDATES } from './lib/demokey.js';
 import { findTestAgent, TEST_AGENT_NAME } from './tenure.js';
 import { addGate } from './lib/gate.js';
 
@@ -65,6 +65,7 @@ export async function demoProject({ accountId }) {
     await setMeta('demoProjectKey', plan.reuse);
     return { projectKey: plan.reuse, created: false, name: existing[plan.reuse].name };
   }
+  let lastRefusal = '';
   for (const { key, names } of plan.create) {
     for (const name of names) {
       try {
@@ -75,11 +76,13 @@ export async function demoProject({ accountId }) {
         return { projectKey: key, created: true, name };
       } catch (e) {
         if (e.status !== 400) throw e; // 400: key or name already taken; try the next
-        console.log(`demo project ${key} "${name}" refused: ${e.message.slice(0, 200)}`);
+        lastRefusal = e.message.slice(0, 300);
+        console.log(`demo project ${key} "${name}" refused: ${lastRefusal}`);
       }
     }
   }
-  throw new Error(`Could not create the demo project: keys ${candidates.join(', ')} are all in use. Rename or delete one of them, then load demo data again.`);
+  // Name the real reason: on a site without Jira Software, say, every key is free but each create fails.
+  throw new Error(`Could not create the demo project with keys ${candidates.join(', ')}. Jira said: ${lastRefusal || 'no reason given'}`);
 }
 
 // The demo project's key, as chosen by step 1 (TNR until then).
@@ -98,10 +101,13 @@ export async function demoHistory() {
 // Step 3: work items for the judge to assign to the test agent.
 export async function demoIssues() {
   const key = await demoKey();
+  const project = await jira(asUser(), route`/rest/api/3/project/${key}`);
+  const type = pickIssueType(project.issueTypes);
+  if (!type) throw new Error(`Project ${key} has no work type Tenure can use for the demo work items.`);
   const out = [];
   for (const i of ISSUES) {
     const created = await jira(asUser(), route`/rest/api/3/issue`, {
-      body: { fields: { project: { key }, issuetype: { name: 'Task' }, summary: i.summary, labels: i.labels, description: i.description } },
+      body: { fields: { project: { key }, issuetype: { id: type.id }, summary: i.summary, labels: i.labels, description: i.description } },
     });
     out.push({ key: created.key, summary: i.summary, workType: i.labels[0] });
   }
