@@ -9,6 +9,7 @@ const MAX_CALLS_PER_TURN = 8; // extra calls go back to the model as errors
 const MAX_HISTORY_BYTES = 200_000; // KVS values max out at 240 KiB
 const LEASE_MS = 330_000; // longer than the 300 s consumer timeout
 const RETRIES = 3;
+const TERMINAL = ['done', 'stopped', 'failed', 'cancelled'];
 const TRACE_TTL = { value: 90, unit: 'DAYS' }; // model calls retried on 429 / 5xx
 
 // ---------- tools ----------
@@ -239,7 +240,10 @@ export function createAgent({
   budget = {},
   dailyCap = 200, // model calls per install per day, shared with @codegeist/llm
   maxTokensPerCall = 4000,
-  pushRetryDelayMs = 1000, // wait before retrying a failed first queue push (#22)
+  // Waits between retries of a failed first queue push (#22). Forge's queue returned a bare 400 for tens of
+  // seconds after a deploy. 7 s fits a resolver (25 s); a trigger (55 s) can pass [2000, 5000, 15000] to start().
+  pushRetryDelaysMs = [2000, 5000],
+  maxSweeps = 3, // a run sweep() has pushed this often without progress fails ("step keeps timing out")
   now = () => Date.now(),
   log: rawLog = (line) => console.log(JSON.stringify(line)),
 }) {
@@ -257,6 +261,7 @@ export function createAgent({
     msgs: (id) => `agent:${name}:m:${id}`,
     decision: (id, callId) => `agent:${name}:d:${id}:${callId}`,
     cancel: (id) => `agent:${name}:x:${id}`,
+    pending: (id = '') => `agent:${name}:p:${id}`, // index of runs not yet finished, read by sweep()
     trace: (id, n = '') => `agent:${name}:t:${id}:${n === '' ? '' : String(n).padStart(6, '0')}`,
   };
   // Audit events are buffered on the run and written by save(), so a retried step rewrites them in place.
@@ -281,6 +286,8 @@ export function createAgent({
       run.msgCount = msgs.length;
     }
     await kvs.set(K.run(run.id), run);
+    if (TERMINAL.includes(run.status)) await kvs.delete(K.pending(run.id));
+    else await kvs.set(K.pending(run.id), 1);
   };
   const enqueue = (run, delayInSeconds) => queue.push({ body: { agent: name, runId: run.id, step: run.step }, ...(delayInSeconds && { delayInSeconds }) });
   // One invocation per step. A second copy of the same job (Forge can deliver twice) finds the lease and stops.
@@ -498,7 +505,7 @@ export function createAgent({
   return {
     tools,
 
-    async start({ goal, input = {}, startedBy = null, model: runModel }) {
+    async start({ goal, input = {}, startedBy = null, model: runModel, pushRetryDelaysMs: delays = pushRetryDelaysMs }) {
       if (startedBy !== null && (typeof startedBy !== 'string' || !startedBy)) throw new Error('startedBy must be an account ID string from the Forge context');
       if (!startedBy && hasWrites && !canApprove) throw new Error('a run without startedBy needs a canApprove option, or nobody can approve its writes');
       const run = {
@@ -520,21 +527,23 @@ export function createAgent({
       };
       event(run, 'started', { goal, by: startedBy });
       await save(run, [{ role: 'user', content: goal }]);
-      // One retry: a push from a trigger has failed once with a bare 400 and worked on the next try (#22).
+      // If every try fails, the run stays queued (not failed), and sweep() pushes it again later, so a run
+      // started by a webhook or trigger isn't lost. @forge/events keeps only the body's message, code and details.
       const detail = (e) => ({ error: e?.name, message: excerpt(e?.message), errorCode: e?.errorCode, details: excerpt(e?.details) });
-      try {
-        await enqueue(run).catch(async (e) => {
-          log({ agent: name, runId: run.id, msg: 'queue push failed, retrying once', ...detail(e) });
-          await new Promise((r) => setTimeout(r, pushRetryDelayMs)); // two immediate tries both failed on Forge
+      for (let attempt = 0; ; attempt++) {
+        try {
           await enqueue(run);
-        });
-      } catch (e) {
-        finish(run, 'failed', { reason: `could not queue the first step: ${e?.message ?? e}` });
-        await save(run);
-        log({ agent: name, runId: run.id, msg: 'queue push failed', ...detail(e) });
-        throw e;
+          return { runId: run.id, queued: true };
+        } catch (e) {
+          const wait = delays[attempt];
+          log({ agent: name, runId: run.id, msg: wait === undefined ? 'queue push failed; left queued for sweep()' : `queue push failed; retrying in ${wait} ms`, attempt: attempt + 1, ...detail(e) });
+          if (wait === undefined) break;
+          await new Promise((r) => setTimeout(r, wait));
+        }
       }
-      return { runId: run.id };
+      run.reason = 'waiting for the queue; sweep() will push it again';
+      await save(run);
+      return { runId: run.id, queued: false };
     },
 
     // Queue consumer. One call = one step. Duplicate or stale jobs are ignored.
@@ -560,11 +569,13 @@ export function createAgent({
         }
       }
       run.status = 'running';
+      if (run.reason?.startsWith('waiting for the queue')) delete run.reason;
       let delay;
       try {
         if (cancel) throw Object.assign(new Error('cancelled'), { cancelled: true });
         if (run.calls.length) await toolStep(run, msgs);
         else await modelStep(run, msgs);
+        run.sweeps = 0; // the step made progress
         if (run.status === 'running' && Buffer.byteLength(JSON.stringify(msgs)) > MAX_HISTORY_BYTES) {
           finish(run, 'stopped', { reason: 'run history too large', answer: partial(msgs) });
         }
@@ -586,7 +597,7 @@ export function createAgent({
         if (run.status === 'running') await enqueue(run, delay);
       } catch (e) {
         // KVS or the queue is down. Free the lease and throw, so a Forge retry of this job can run the step again.
-        // ponytail: if the save worked and only the push failed, the run waits at the next step until resume().
+        // If the save worked and only the push failed, sweep() pushes the next step later.
         await held.release().catch(() => {});
         throw e;
       }
@@ -634,6 +645,46 @@ export function createAgent({
         cursor = res.nextCursor;
       } while (cursor);
       return out;
+    },
+
+    // Call from a scheduled trigger (every 5 minutes), once per agent name. Pushes again any unfinished run that
+    // hasn't moved for longer than a step can take, so a lost push or a lost job doesn't leave it stuck:
+    // queued and running runs, and runs waiting for approval that already have a decision or a cancel stored.
+    // A duplicate job finds the step lease or a newer step and stops. A run pushed maxSweeps times without
+    // progress fails, so a step that keeps timing out doesn't rerun forever. Worst-case delay: olderThanMs
+    // plus the trigger interval, about 10.5 minutes.
+    async sweep({ olderThanMs = LEASE_MS } = {}) {
+      let pushed = 0;
+      let failed = 0;
+      let cursor;
+      do {
+        let q = kvs.query().where('key', { condition: 'BEGINS_WITH', values: [K.pending()] }).limit(100);
+        if (cursor) q = q.cursor(cursor);
+        const page = await q.getMany();
+        cursor = page.nextCursor;
+        for (const { key } of page.results) {
+          const id = key.slice(K.pending().length);
+          const r = await kvs.get(K.run(id));
+          if (!r || TERMINAL.includes(r.status)) { await kvs.delete(key); continue; }
+          if (now() - Date.parse(r.updatedAt) <= olderThanMs) continue;
+          if (r.status === 'awaiting_approval') {
+            let ready = !!(await kvs.get(K.cancel(id)));
+            for (const c of r.calls.filter((x) => x.state === 'ask')) ready ||= !!(await kvs.get(K.decision(id, c.callId)));
+            if (!ready) continue; // waiting for people, not for the queue
+          }
+          if ((r.sweeps ?? 0) >= maxSweeps) {
+            finish(r, 'failed', { reason: `step keeps timing out: pushed ${r.sweeps} times by sweep() without progress` });
+            await save(r);
+            failed += 1;
+            continue;
+          }
+          // Count the push without touching updatedAt, so the run stays visibly stale until a step moves it.
+          await kvs.set(K.run(id), { ...r, sweeps: (r.sweeps ?? 0) + 1 });
+          await enqueue(r).then(() => { pushed += 1; log({ agent: name, runId: id, msg: 'sweep pushed a stuck run', status: r.status, step: r.step, sweeps: (r.sweeps ?? 0) + 1 }); })
+            .catch((e) => log({ agent: name, runId: id, msg: 'sweep push failed', error: excerpt(e?.message) }));
+        }
+      } while (cursor);
+      return { pushed, failed };
     },
 
     async list({ limit = 20 } = {}) {

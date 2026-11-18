@@ -149,6 +149,11 @@ modules:
       events:
         - avi:jira:assigned:issue
         - avi:jira:updated:issue
+  scheduledTrigger:
+    # Re-pushes agent runs whose queue push failed or whose step job was lost (shared runtime sweep()).
+    - key: agent-sweep-trigger
+      function: agent-sweep
+      interval: fiveMinute
   consumer:
     - key: tenure-jobs-consumer
       queue: tenure-jobs
@@ -156,6 +161,9 @@ modules:
     - key: agent-steps-consumer
       queue: agent-steps
       function: agent-step
+    - key: live-evals-consumer
+      queue: live-evals
+      function: live-evals-run
   webtrigger:
     - key: tenure-bitbucket-hook
       function: bitbucket-hook
@@ -173,8 +181,11 @@ modules:
       response:
         type: static
         outputs:
-          - { key: pass, statusCode: 200, contentType: application/json, body: '{"pass":true}' }
-          - { key: fail, statusCode: 200, contentType: application/json, body: '{"pass":false}' }
+          - { key: queued, statusCode: 200, contentType: application/json, body: '{"queued":true}' }
+          - { key: pending, statusCode: 200, contentType: application/json, body: '{"state":"pending"}' }
+          - { key: pass, statusCode: 200, contentType: application/json, body: '{"state":"pass"}' }
+          - { key: fail, statusCode: 200, contentType: application/json, body: '{"state":"fail"}' }
+          - { key: notrun, statusCode: 200, contentType: application/json, body: '{"state":"notrun"}' }
           - { key: end, statusCode: 404, contentType: application/json, body: '{"end":true}' }
   function:
     - key: bitbucket-hook
@@ -183,9 +194,15 @@ modules:
       handler: index.tenureJob
     - key: run-live-eval
       handler: live-evals.liveEvals
+    - key: live-evals-run
+      handler: live-evals.liveEvalsRun
+      timeoutSeconds: 300
     - key: agent-step
       handler: index.agentStep
       timeoutSeconds: 300
+    - key: agent-sweep
+      handler: index.agentSweep
+      timeoutSeconds: 55
     - key: resolver
       handler: index.handler
     - key: actions

@@ -175,6 +175,18 @@ const { runId } = await agent.start({
 });
 ```
 
+`start` returns `{ runId, queued }`. If Forge's queue refuses the first push (it returned a bare `400` for
+tens of seconds after a deploy), `start` retries after 2 and 5 s, which fits a resolver (25 s). A trigger
+(55 s) can wait longer: `agent.start({ ..., pushRetryDelaysMs: [2000, 5000, 15000] })`. If every try fails,
+`start` does **not** throw: the run stays `queued`, `queued` is `false`, and `sweep()` pushes it later, so a
+run started by a webhook or trigger isn't lost. Show "waiting for the queue" when `queued` is false; the
+sweep can take up to about 10.5 minutes (5.5 minutes stale plus the 5-minute trigger).
+
+Every app must wire `sweep()` (below), once per agent name. Without it, a run whose push failed stays
+queued forever. `sweep()` also re-pushes runs whose step job was lost, and runs waiting for approval that
+already have a decision or cancel stored. A run it has pushed 3 times without progress fails with "step
+keeps timing out".
+
 Each step runs as one queue job. Wire the consumer once:
 
 ```yaml
@@ -184,16 +196,23 @@ modules:
     - key: agent-steps-consumer
       queue: agent-steps
       function: agent-step
+  scheduledTrigger:
+    - key: agent-sweep
+      function: agent-sweep
+      interval: fiveMinute
   function:
     - key: agent-step
       handler: index.agentStep
       timeoutSeconds: 300
+    - key: agent-sweep
+      handler: index.agentSweep
 ```
 
 ```js
 // src/index.js
 import { agent } from './agent/index.js';
 export const agentStep = (event, context) => agent.step(event, context); // pass Forge's arguments as they are
+export const agentSweep = () => agent.sweep(); // once per agent name; re-pushes runs stuck for over 5.5 minutes
 ```
 
 Read and steer runs from resolvers. Always pass `accountId` from the Forge resolver context:
@@ -293,10 +312,10 @@ import { runEvals } from '@codegeist/agent/evals.js';
 test('golden scenarios', async () => assert.equal((await runEvals(agentConfig, scenarios)).rate, 1));
 ```
 
-Live: add a **static** web trigger that runs one scenario per request (a sync function has about 55 s, so
-one at a time). Static means the response is one of the fixed outputs in the manifest. A dynamic web
-trigger can return any data, which loses the Runs on Atlassian trust signal. It must check a secret,
-because it spends real model calls:
+Live: a scenario can run longer than a web trigger may (HTTP 424), so live evals queue and poll. A
+**static** web trigger (fixed outputs only, which keeps the Runs on Atlassian trust signal) queues the
+scenario; a queue consumer runs it and stores the result; the script polls. `liveEvalHandlers` does both
+sides and checks a secret, because evals spend real model calls:
 
 ```yaml
 # manifest.yml
@@ -307,41 +326,50 @@ modules:
       response:
         type: static
         outputs:
-          - { key: pass, statusCode: 200, contentType: application/json, body: '{"pass":true}' }
-          - { key: fail, statusCode: 200, contentType: application/json, body: '{"pass":false}' }
+          - { key: queued, statusCode: 200, contentType: application/json, body: '{"queued":true}' }
+          - { key: pending, statusCode: 200, contentType: application/json, body: '{"state":"pending"}' }
+          - { key: pass, statusCode: 200, contentType: application/json, body: '{"state":"pass"}' }
+          - { key: fail, statusCode: 200, contentType: application/json, body: '{"state":"fail"}' }
+          - { key: notrun, statusCode: 200, contentType: application/json, body: '{"state":"notrun"}' }
           - { key: end, statusCode: 404, contentType: application/json, body: '{"end":true}' }
+  consumer:
+    - key: live-evals-consumer
+      queue: live-evals
+      function: live-evals-run
   function:
     - key: live-evals
       handler: index.liveEvals
+    - key: live-evals-run
+      handler: index.liveEvalsRun
+      timeoutSeconds: 300
 ```
 
 ```js
 // src/index.js. Set the secret once: forge variables set --encrypt EVAL_TOKEN <random>
 import { chat } from '@forge/llm';
 import { kvs } from '@forge/kvs';
-import { runScenario } from '@codegeist/agent/evals.js';
-export const liveEvals = async (req) => {
-  const token = process.env.EVAL_TOKEN;
-  const n = Number(req.queryParameters?.scenario?.[0]);
-  const s = Number.isInteger(n) ? scenarios[n] : undefined;
-  if (!token || req.headers?.['x-eval-token']?.[0] !== token || !s) return { outputKey: 'end' };
-  const { name, pass, failures, recording, run } = await runScenario(agentConfig, s, { chat, capKvs: kvs }); // counts against the daily cap
-  const { summary, claims, dropped } = run.answer ?? {};
-  console.log(JSON.stringify({ eval: name, pass, failures, ...(!pass && { answer: { summary, claims, dropped } }) })); // actions (write payloads) stay in KVS
-  try {
-    await kvs.set(`evals:last:${n}`, { name, pass, failures, answer: run.answer, recording }); // details stay inside Forge
-  } catch (e) {
-    console.log(JSON.stringify({ eval: name, recordingNotSaved: e.message })); // e.g. over the 240 KB value limit
-  }
-  return { outputKey: pass ? 'pass' : 'fail' };
-};
+import { Queue } from '@forge/events';
+import { liveEvalHandlers } from '@codegeist/agent/evals.js';
+const evals = liveEvalHandlers({
+  agentConfig, scenarios, chat, kvs, queue: new Queue({ key: 'live-evals' }),
+  // Optional: this app's own checks, run on every live result (#37). For example:
+  //   checks: (s) => ({ failures: (r) => s.verify?.(r) ?? [] }),                                   // Tenure
+  //   checks: (s) => ({ failures: (r) => extraFailures(s.expect, r.run, r.recording) }),           // DK, DDG
+  //   checks: (s) => { const w = withWriteLog(s); return { scenario: w.scenario, failures: (r) => appChecks(s, r.run, w.writes, w.verdicts) }; }, // Provenance
+});
+export const liveEvals = (req) => evals.trigger(req); // ?scenario=n&start=<nonce> queues; ?scenario=n polls
+export const liveEvalsRun = (event) => evals.consumer(event);
 ```
 
-Then, from the hub: `EVAL_TOKEN=... scripts/live-evals.sh <web-trigger-url> 3`. It runs scenario 0, 1, 2…
-until the trigger answers the `end` output, prints the pass rate, and exits non-zero unless every scenario passed. Failure reasons are in `forge logs`, and each
-run's `recording` is in KVS under `evals:last:<n>`, to copy into the replay scenario. A live run of 10
-scenarios costs about $0.50 to $0.70 at the rates above: the apps measured $0.05 to $0.07 per scenario (the
-sample scenario alone is about $0.02).
+Then, from the hub, one app at a time: `EVAL_TOKEN=... scripts/live-evals.sh <web-trigger-url> [repeats]`.
+
+- It runs scenario 0, 1, 2… until the trigger answers `end`. Each one is queued, then polled every 5 s.
+- Forge allows 500k tokens a minute per site and model. The script waits 20 s between scenarios (`EVAL_PACE_S`).
+- A scenario that hits that limit, doesn't finish within about 6.5 minutes, or gets an HTTP error (424, 429, 5xx) waits 60 s and is retried once. If it still can't run it counts as **not run**, not as a fail.
+- Each start carries a nonce, so a late job from an earlier start, or a duplicate delivery, can't answer for the current one.
+- It prints passed / run and not run, and exits non-zero unless everything ran and passed.
+- Failure reasons are in `forge logs`. Each scenario's result and `recording` are in KVS under `evals:status:<n>`, to copy into the replay scenario.
+- A live run of 10 scenarios costs about $0.50 to $0.70 at the rates above: the apps measured $0.05 to $0.07 per scenario (the sample scenario alone is about $0.02). Live evals run once per app at sprint end.
 
 A scenario fails if the status isn't `done` (unless `expect.status` says otherwise), the answer isn't
 grounded (unless `expect.grounded: false`), recorded replies are left over in replay, or an expected call

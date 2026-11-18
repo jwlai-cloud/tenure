@@ -318,25 +318,102 @@ test('a write the policy allowed is listed as an action with no approver', async
   assert.deepEqual({ decision: action.decision, by: action.by, ok: action.ok }, { decision: 'allowed by policy', by: null, ok: true });
 });
 
-// ---- #22: a failed first push is logged with its details and retried once ----
+// ---- #22: a failed first push is retried with backoff, logged, and never loses the run ----
 
-test('run start retries a failed queue push once and logs the error details', async () => {
+function pushAgent(fails, extra = {}) {
   const logs = [];
   const kvs = memoryKvs();
-  let fails = 1;
-  const queue = { jobs: [], async push(job) { if (fails-- > 0) throw Object.assign(new Error('400 Bad Request'), { name: 'InternalServerError', errorCode: 'BAD_REQUEST', details: 'payload invalid' }); this.jobs.push(job); } };
-  const agent = createAgent({ name: 'push', chat: scriptedChat([say('ok')]), kvs, queue, api: {}, tools: [], system: 's', log: (l) => logs.push(l), pushRetryDelayMs: 0 });
-  const { runId } = await agent.start({ goal: 'g' });
-  await drain(agent, queue);
-  assert.equal((await agent.get(runId)).status, 'done');
-  assert.deepEqual(logs.find((l) => l.msg?.startsWith('queue push failed')), {
-    agent: 'push', runId, msg: 'queue push failed, retrying once', error: 'InternalServerError', message: '400 Bad Request', errorCode: 'BAD_REQUEST', details: 'payload invalid',
-  });
+  const queue = { jobs: [], fails, async push(job) { if (this.fails-- > 0) throw Object.assign(new Error('400 Bad Request'), { name: 'InternalServerError', errorCode: 'BAD_REQUEST', details: 'payload invalid' }); this.jobs.push(job); } };
+  const agent = createAgent({ name: 'push', chat: scriptedChat([say('ok'), say('ok')]), kvs, queue, api: {}, tools: [], system: 's', log: (l) => logs.push(l), pushRetryDelaysMs: [0, 0, 0], ...extra });
+  return { agent, queue, logs };
+}
 
-  fails = 2;
-  const r2 = agent.start({ goal: 'g2' });
-  await assert.rejects(r2, /400 Bad Request/);
-  assert.equal(logs.filter((l) => l.msg === 'queue push failed').length, 1);
+test('run start retries a failed queue push with backoff and logs each failure', async () => {
+  const { agent, queue, logs } = pushAgent(2);
+  const r = await agent.start({ goal: 'g' });
+  assert.equal(r.queued, true);
+  await drain(agent, queue);
+  assert.equal((await agent.get(r.runId)).status, 'done');
+  const fails = logs.filter((l) => l.msg?.startsWith('queue push failed'));
+  assert.deepEqual(fails.map((l) => l.attempt), [1, 2]);
+  assert.deepEqual(fails[0], { agent: 'push', runId: r.runId, msg: 'queue push failed; retrying in 0 ms', attempt: 1, error: 'InternalServerError', message: '400 Bad Request', errorCode: 'BAD_REQUEST', details: 'payload invalid' });
+});
+
+async function waitsFor(run) {
+  const waits = [];
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, ms) => { waits.push(ms); return realSetTimeout(fn, 0); };
+  try { await run(); } finally { globalThis.setTimeout = realSetTimeout; }
+  return waits;
+}
+
+test('the default backoff is 2 and 5 s (fits a resolver); a trigger can pass a longer list per call', async () => {
+  const a = pushAgent(9, { pushRetryDelaysMs: undefined });
+  assert.deepEqual(await waitsFor(() => a.agent.start({ goal: 'g' })), [2000, 5000]);
+  const b = pushAgent(9, { pushRetryDelaysMs: undefined });
+  assert.deepEqual(await waitsFor(() => b.agent.start({ goal: 'g', pushRetryDelaysMs: [2000, 5000, 15000] })), [2000, 5000, 15000]);
+});
+
+test('when every push fails the run stays queued, and sweep() pushes it later', async () => {
+  let t = 1_000_000;
+  const { agent, queue, logs } = pushAgent(4, { now: () => t });
+  const r = await agent.start({ goal: 'g' });
+  assert.equal(r.queued, false);
+  let run = await agent.get(r.runId);
+  assert.equal(run.status, 'queued');
+  assert.match(run.reason, /sweep/);
+  assert.ok(logs.some((l) => l.msg === 'queue push failed; left queued for sweep()'));
+
+  assert.deepEqual(await agent.sweep(), { pushed: 0, failed: 0 }); // too fresh to count as stuck
+  t += 400_000;
+  assert.deepEqual(await agent.sweep(), { pushed: 1, failed: 0 });
+  await drain(agent, queue);
+  run = await agent.get(r.runId);
+  assert.equal(run.status, 'done');
+  assert.equal(run.reason, undefined); // the queue message is cleared once a step runs
+  assert.deepEqual(await agent.sweep(), { pushed: 0, failed: 0 }); // finished runs leave the index
+});
+
+test('sweep() sees every unfinished run, not just the newest 50', async () => {
+  let t = 1_000_000;
+  const { agent, queue } = pushAgent(1, { now: () => t, pushRetryDelaysMs: [] });
+  const stuck = await agent.start({ goal: 'old' }); // its push fails: stays queued
+  for (let i = 0; i < 60; i++) { t += 1000; await agent.start({ goal: `g${i}` }); }
+  while (queue.jobs.length) await agent.step(queue.jobs.shift()); // scripted chat runs out: those runs fail, which is fine
+  t += 400_000;
+  const res = await agent.sweep();
+  assert.equal(res.pushed, 1);
+  assert.equal(queue.jobs[0].body.runId, stuck.runId);
+});
+
+test('sweep() pushes a waiting run only when a decision or cancel is already stored', async () => {
+  let t = 1_000_000;
+  const write = { name: 'w', description: '', effect: 'write', schema: { type: 'object' }, run: async () => 'ok' };
+  const { agent, queue } = pushAgent(0, { now: () => t, tools: [write], chat: scriptedChat([callTools(['w', {}]), say('ok')]) });
+  const r = await agent.start({ goal: 'g', startedBy: 'u1' });
+  await drain(agent, queue);
+  t += 400_000;
+  assert.deepEqual(await agent.sweep(), { pushed: 0, failed: 0 }); // waiting for people, not the queue
+  queue.push = async () => { throw new Error('400 Bad Request'); }; // the approve's push is lost
+  await assert.rejects(agent.approve(r.runId, 'c1', { accountId: 'u1' }), /400/);
+  queue.push = async function (job) { this.jobs.push(job); };
+  assert.deepEqual(await agent.sweep(), { pushed: 1, failed: 0 });
+  queue.jobs.push(structuredClone(queue.jobs[0])); // a duplicate job does nothing
+  await drain(agent, queue);
+  assert.equal((await agent.get(r.runId)).status, 'done');
+});
+
+test('a run that sweep() keeps pushing without progress fails instead of rerunning forever', async () => {
+  let t = 1_000_000;
+  const { agent, queue } = pushAgent(0, { now: () => t, maxSweeps: 2 });
+  const r = await agent.start({ goal: 'g' });
+  queue.jobs.length = 0; // every job is lost, as if the step keeps timing out
+  for (let i = 0; i < 2; i++) { t += 400_000; assert.equal((await agent.sweep()).pushed, 1); queue.jobs.length = 0; }
+  t += 400_000;
+  assert.deepEqual(await agent.sweep(), { pushed: 0, failed: 1 });
+  const run = await agent.get(r.runId);
+  assert.equal(run.status, 'failed');
+  assert.match(run.reason, /keeps timing out/);
 });
 
 test('a decision is not citable when the approved write failed, and survives a cut result', async () => {
@@ -357,13 +434,13 @@ test('a decision is not citable when the approved write failed, and survives a c
   assert.equal(run.answer.actions[0].ok, false);
 });
 
-test('a failing logger cannot leave a run stuck in queued', async () => {
+test('a failing logger cannot break run start', async () => {
   const kvs = memoryKvs();
   const queue = { async push() { throw Object.assign(new Error('400'), { details: (() => { const o = {}; o.self = o; return o; })() }); } };
-  const agent = createAgent({ name: 'logfail', chat: scriptedChat([]), kvs, queue, api: {}, tools: [], system: 's', log: () => { throw new Error('logger down'); } });
-  await assert.rejects(agent.start({ goal: 'g' }), /400/);
-  const [run] = await agent.list();
-  assert.equal(run.status, 'failed');
+  const agent = createAgent({ name: 'logfail', chat: scriptedChat([]), kvs, queue, api: {}, tools: [], system: 's', log: () => { throw new Error('logger down'); }, pushRetryDelaysMs: [] });
+  const r = await agent.start({ goal: 'g' });
+  assert.equal(r.queued, false);
+  assert.equal((await agent.get(r.runId)).status, 'queued');
 });
 
 test('ctx.cite("decision") is reserved', async () => {

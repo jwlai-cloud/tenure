@@ -87,3 +87,92 @@ export async function runEvals(agentConfig, scenarios, opts = {}) {
   const passed = results.filter((r) => r.pass).length;
   return { passed, total: results.length, rate: results.length ? passed / results.length : 0, results };
 }
+
+// Forge's per-site, per-minute token limit. The real text seen in the apps: "reached its limit of 500000 tokens
+// for model anthropic.claude-sonnet-5". "token usage limit" covers the shorter wording in Tenure's report.
+export const isTokenLimit = (text) => /token usage limit|limit of \d+ tokens/i.test(String(text ?? ''));
+
+const PENDING_TIMEOUT_MS = 330_000; // longer than the consumer's 300 s: a pending result older than this never came
+
+/**
+ * Live evals as queue-and-poll, behind a static web trigger (#32). A scenario can take longer than a web
+ * trigger may run (HTTP 424), so the trigger only queues it; a queue consumer runs it and stores the result.
+ *   GET ?scenario=n&start=<nonce> -> output "queued" ("notrun" if the queue refused it; "end" for a bad token or scenario)
+ *   GET ?scenario=n               -> "pending", "pass", "fail", "notrun" (token limit or timed out) or "end" (never started)
+ * Each start carries a nonce. A job whose nonce is no longer current (an older start, or a duplicate delivery)
+ * does nothing, so a late result can't overwrite a newer run's. Details stay in Forge: logs, and KVS under
+ * evals:status:<n>.
+ */
+// `checks(scenario)` runs the app's own checks (#37). Called before each run, it returns
+// { scenario?, failures(result) }: `scenario` replaces the one to run (e.g. fixtures wrapped to log writes),
+// and `failures(result)` returns extra failure strings, where result is runScenario's output
+// ({ name, failures, run, calls, recording }). They count like the shared checks.
+export function liveEvalHandlers({ agentConfig, scenarios, chat, kvs, queue, checks = () => ({}), token = () => process.env.EVAL_TOKEN, now = () => Date.now(), log = (l) => console.log(JSON.stringify(l)) }) {
+  const key = (n) => `evals:status:${n}`;
+  const pick = (req) => {
+    const t = token();
+    const n = Number(req?.queryParameters?.scenario?.[0]);
+    if (!t || req?.headers?.['x-eval-token']?.[0] !== t || !Number.isInteger(n) || !scenarios[n]) return null;
+    return n;
+  };
+  // A job may run only while its own start is still pending: not after a newer start, not twice.
+  const current = async (n, nonce) => { const s = await kvs.get(key(n)); return s?.state === 'pending' && s.nonce === nonce; };
+  return {
+    async trigger(req) {
+      const n = pick(req);
+      if (n === null) return { outputKey: 'end' };
+      const nonce = req.queryParameters?.start?.[0];
+      if (nonce !== undefined) {
+        if (!/^[A-Za-z0-9_-]{6,64}$/.test(nonce)) return { outputKey: 'end' };
+        await kvs.set(key(n), { state: 'pending', nonce, at: now() });
+        try {
+          await queue.push({ body: { evalScenario: n, nonce } });
+        } catch (e) {
+          await kvs.set(key(n), { state: 'notrun', nonce, at: now(), failures: [`queue push failed: ${e?.message ?? e}`] });
+          return { outputKey: 'notrun' };
+        }
+        return { outputKey: 'queued' };
+      }
+      const s = await kvs.get(key(n));
+      if (s?.state === 'pending' && now() - s.at > PENDING_TIMEOUT_MS) return { outputKey: 'notrun' }; // the consumer died or timed out
+      return { outputKey: s?.state ?? 'end' };
+    },
+    async consumer(event) {
+      const n = event?.body?.evalScenario;
+      const nonce = event?.body?.nonce;
+      if (!Number.isInteger(n) || !scenarios[n] || !(await current(n, nonce))) return; // stale or duplicate job
+      let result;
+      try {
+        const app = checks(scenarios[n]) ?? {};
+        const out = await runScenario(agentConfig, app.scenario ?? scenarios[n], { chat, capKvs: kvs });
+        const { name, recording, run } = out;
+        let extra;
+        try {
+          extra = app.failures?.(out) ?? [];
+          if (!Array.isArray(extra)) extra = [`app checks returned ${typeof extra}, not a list`];
+        } catch (e) {
+          extra = [`app check threw: ${e?.message ?? e}`]; // keep the paid run's recording
+        }
+        const failures = [...out.failures, ...extra];
+        const pass = failures.length === 0;
+        const limited = !pass && (isTokenLimit(run.reason) || failures.some(isTokenLimit));
+        const { summary, claims, dropped } = run.answer ?? {};
+        result = { state: limited ? 'notrun' : pass ? 'pass' : 'fail', name, failures, reason: run.reason, answer: run.answer, usage: run.usage, costUsd: run.costUsd, recording };
+        log({ eval: name, state: result.state, failures, ...(!pass && { reason: run.reason, answer: { summary, claims, dropped } }) });
+      } catch (e) {
+        result = { state: isTokenLimit(e?.message) ? 'notrun' : 'fail', failures: [String(e?.message ?? e)] };
+        log({ eval: n, state: result.state, error: String(e?.message ?? e) });
+      }
+      if (!(await current(n, nonce))) return; // a newer start replaced this one while it ran
+      try {
+        await kvs.set(key(n), { ...result, nonce, at: now() });
+      } catch (e) {
+        try {
+          await kvs.set(key(n), { state: result.state, failures: result.failures, nonce, at: now(), recordingNotSaved: String(e?.message) }); // e.g. over 240 KB
+        } catch (e2) {
+          log({ eval: n, state: result.state, resultNotSaved: String(e2?.message) });
+        }
+      }
+    },
+  };
+}

@@ -14,3 +14,14 @@ export function pickAgent({ agentAccountId, agentName, assignee } = {}) {
 
 // Ledger ID for an agent with no Jira account (e.g. Claude Code over MCP).
 export const nameId = (name) => `name:${String(name).trim().toLowerCase()}`;
+
+// A run whose first queue push failed stays queued with this reason until the shared runtime's
+// sweep() pushes it again (up to about 10 minutes; hub ADR on queue backoff, #22).
+export const waitingForQueue = (run) => run?.status === 'queued' && /^waiting for the queue/.test(String(run?.reason ?? ''));
+
+// Reviewer runs the sweep may have failed ("step keeps timing out") never reach afterStep, so their rule
+// fallback would be lost. Only recent ones: afterStep's once-key lasts 30 days, and an older run must
+// not be recorded twice.
+export const FALLBACK_LOOKBACK_MS = 24 * 3600 * 1000;
+export const needsFallbackCheck = (run, now = Date.now()) =>
+  ['failed', 'stopped'].includes(run?.status) && now - Date.parse(run?.createdAt ?? 0) < FALLBACK_LOOKBACK_MS;

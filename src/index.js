@@ -7,7 +7,7 @@ import * as t from './tenure.js';
 import { demoProject, demoHistory, demoIssues, demoGate, demoKey } from './demo.js';
 import { gateKeyFrom } from './lib/gate.js';
 
-import { reviewer, briefer, reviewsFor, runBelongsTo, frontDoor, afterStep, latestBrief } from './agent/index.js';
+import { reviewer, briefer, reviewsFor, runBelongsTo, frontDoor, afterStep, latestBrief, sweepAll } from './agent/index.js';
 
 import { onBitbucket, handleBitbucket, bitbucketSetup } from './webhook.js';
 
@@ -126,5 +126,6 @@ export const agentStep = async (event, context) => {
   return out;
 };
 export const onIssueEvent = (event) => t.onIssueEvent(event);
+export const agentSweep = () => sweepAll();
 
 
