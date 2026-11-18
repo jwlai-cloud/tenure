@@ -8,7 +8,7 @@
   - The deployed `home-ui.js` and `126.js`, and Forge's `global-bridge.js`, don't contain it.
   - Forge CLI 15.1 only builds an ES module UI bundle when `EXP_FORGE_UI_WORKER_RUNTIME=true`, which isn't set.
 - What fixed it: changing a frontend file and deploying again. The page rendered with the full trust table.
-  - The change was Heading `size` (keeping `as` for the heading level). It removes the console warning `[@forge/react: Heading] … migrate to using the "size" prop`.
+  - The change: Heading now sets `size` explicitly, as Forge asks ("migrate to using the size prop"), and keeps `as` so screen readers still get the heading level. Forge still warns while `as` is present; we keep it for accessibility.
   - The Heading change itself isn't the fix: a later deploy from `main`, still on `as` only, rendered fine.
 - Guess at the cause: a Forge-side problem when a deploy re-uploads a UI bundle that hasn't changed. Not confirmed; there are 3 cases so far. Workaround in the README.
 - Found on the way: two tool tests failed by date (the clock wasn't pinned). Fixed in #48.
