@@ -1,5 +1,17 @@
 # Tenure progress
 
+## 2026-11-19 — #11 prep: Load demo data on an empty site, judge steps
+
+- **Work type:** demo work items no longer assume a work type named "Task". `pickIssueType` takes Task by name, else the project's first standard type, never an epic or sub-task. This covers other templates and sites in other languages (unit-tested with synthetic work types).
+- **Error message:** a failed project create now quotes Jira's reason, e.g. a site without Jira Software. It used to say "keys … are all in use" even when every key was free.
+- **README:** "Try it" is now 8 steps in order, each with what you should see. Opening Rovo once is its own step, before Load demo data.
+- **Checked on dev:**
+  - Load demo data created TNR-20..22 with the looked-up work type.
+  - The message and the table match the README text, word for word.
+  - This reset Tenure Test Agent's dev history to the seeded one.
+- **Not checked:**
+  - A truly empty site, including the create path and whether a fresh Rovo agent is assignable straight away. It needs the second site (#11, needs-user).
+
 ## 2026-11-19 — #52: items the reviewer did not read are citable
 
 - **Cause** of the scenario 9 miss, live on 13 and 18 Nov: a claim needs a citation token from a tool result, and an item the agent never read has none. So "I did not read HR-7" could not survive grounding.

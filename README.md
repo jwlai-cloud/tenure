@@ -8,30 +8,39 @@ Earned autonomy for AI teammates. Tenure keeps a track record for each AI agent 
 
 See `docs/PRD.md` and `docs/adr/` for the why.
 
-## Try it (judge steps, about 3 minutes)
+## Try it (judge steps, about 5 minutes)
 
-You need: a Jira Cloud site with Rovo, and Jira admin rights (for the demo project and the workflow gate).
+You need a Jira Cloud site with Rovo and Jira admin rights (for the demo project and the workflow gate). The site can be empty. Each step says what you should see.
 
 1. **Install** Tenure on Jira from the sharing link in our Devpost entry.
-2. **Load demo data.** Open **Apps → Tenure** and click **Load demo data**. Wait about 20 seconds. You get:
-   - project **TNR** ("Tenure Demo") with three work items: a migration, a docs change and a tests change
-   - history for **Tenure Test Agent**: Probation on migration work (2 of 5 reverted), Trusted on docs work (6 clean)
-   - two more demo agents for comparison: **Cursor (demo)**, Trusted on migration, and **Copilot (demo)**, Supervised on tests
-   - the **Tenure autonomy gate** on every transition into Done in the TNR workflow. The message ends with "Tenure gate added" or "already on". If it says anything else, add the gate by hand: project settings → Workflows → Edit → each transition into Done → Validate details → **Tenure autonomy gate** → Update workflow. On a team-managed project the path is space settings → Work types → a work type → Edit workflow.
-   - If it says it could not find "Tenure Test Agent" as a Jira user, open Rovo once, pick Tenure Test Agent, and click Load demo data again. Running it twice is safe: history is replaced and three new work items are added.
-3. **Assign the migration work item to Tenure Test Agent.** It shows in the assignee picker like a person.
-   - Within a few seconds Tenure comments: the agent is on **Probation** for migration work, finishing is **denied**, and the gate is on. The work item moves to In Progress and waits for a person.
-   - Open the **Tenure** panel (apps button under the title): the record card shows the level, the record and the last outcomes.
-   - The work item's **Agents** section shows Jira's own run of the agent. It calls Tenure's `check_autonomy` and hands the work back.
-4. **Try to move it to Done.** The gate blocks it: "Tenure: Tenure Test Agent is on Probation for migration work…". Reassign it to yourself, then move it to Done: now it goes through.
-   - Taking the work over starts an **Outcome Review**. Open the Tenure panel after about 30 seconds (click **Refresh** if it was already open). In our runs it explained that you took over because the gate blocks this agent, and recorded nothing: not every take-over is the agent's fault. The reviewer is a model, so its wording and, rarely, its verdict can differ.
-5. **Assign the docs work item to Tenure Test Agent.** It is **Trusted** for docs, so Tenure lets it finish: the work item moves to Done. The record card says "1 more finished, waiting out the 14-day check": a completion only counts once it has stood for 14 days without a reopen (ADR 0010).
-6. **Reopen the docs work item with a reason.** First add a comment such as "Reopening: the Docker section still says Node 18." Then move it back to In Progress.
-   - Tenure comments that it is reviewing the reopen. Open the **Tenure** panel (click **Refresh** if it was already open): the **Outcome review** shows each step the reviewer took (work item, history, comments, record), then **Approve record_outcome_signal?** with its evidence.
-   - Click **Approve**. The timeline shows who approved, the change and the read-back, for example "1 reopened of 8 docs outcomes. Supervised." The docs record drops from Trusted to Supervised.
-   - Without a comment, in our runs the reviewer said it could not see a cause and recorded nothing.
-   - On assignment Tenure also prepares a **Mission brief**: an agent searches the work item, its comments, linked Confluence pages, similar work and past failures, and lists what the agent must know, each point cited. It shows in the Tenure panel after about 30 seconds, and through `get_mission_brief`.
-7. **Ask the agent in Rovo Chat.** Open Rovo, pick **Tenure Test Agent**, and ask "Give me the mission brief for TNR-1" or "May you run the migration for TNR-1? Check your autonomy first." Use the key of your migration work item (the Load demo data message lists the keys).
+   - **Expect:** Apps → **Tenure** opens a page with a **Load demo data** button and an empty table.
+2. **Open Rovo once** and pick **Tenure Test Agent** from the agents list. This creates the agent's Jira account.
+   - **Expect:** Tenure Test Agent shows in Rovo's agent list, and in a work item's assignee picker.
+3. **Load demo data.** On Apps → Tenure, click **Load demo data** and wait about 20 seconds.
+   - **Expect:** a message ending "Done. Created TNR-1 (migration), TNR-2 (docs), TNR-3 (tests). Tenure gate added to the Done transition. Assign the work items to Tenure Test Agent." The keys may differ. On a second run it says the gate is "already on".
+   - **Expect:** the table lists **Tenure Test Agent**: **Probation** on migration (2 reverted of 5), **Trusted** on docs (6 clean). It also lists **Cursor (demo)** (Trusted, migration) and **Copilot (demo)** (Supervised, tests).
+   - The project is **TNR** ("Tenure Demo"). If TNR is taken by another project, Tenure uses TNRD, TNR2 or TNR3. It only reuses a project named exactly "Tenure Demo" (or "Tenure Demo (KEY)"). Running it twice is safe: the history is replaced and three new work items are added.
+   - If the message says it could not find "Tenure Test Agent", do step 2, then click again.
+   - If it says the gate could not be added, that the workflow is shared with other projects, or that no transition into Done was found, add the gate by hand: project settings → Workflows → Edit → each transition into Done → Validate details → **Tenure autonomy gate** → Update workflow.
+4. **Assign the migration work item to Tenure Test Agent.** It shows in the assignee picker like a person.
+   - **Expect, within a few seconds:** a Tenure comment saying the agent is on **Probation** for migration work, that finishing is **denied**, and that the gate is on.
+   - **Expect:** the work item moves to In Progress.
+   - **Expect:** the **Tenure** panel (apps button under the title) shows the record card: level, record, last outcomes.
+   - **Expect, after about 30 seconds:** a **Mission brief** in the panel. In our runs it gave the goal, the constraints and the two seeded migration failures, each point cited; a model writes it, so the wording differs. If it shows "The brief could not be prepared", the agent still gets the rule-built brief. Click **Refresh** if the panel was already open.
+   - **Expect:** the work item's **Agents** section shows Jira's own run of the agent. It calls `check_autonomy` and hands the work back.
+5. **Try to move it to Done.**
+   - **Expect:** the move is blocked with "Tenure: Tenure Test Agent is on Probation for migration work…".
+   - Reassign it to yourself and move it to Done. **Expect:** it goes through.
+   - **Expect, after about 30 seconds:** the panel shows an **Outcome review** of the take-over. In our runs it explained that you took over because the gate blocks this agent, and recorded nothing. The reviewer is a model, so its wording can differ.
+6. **Assign the docs work item to Tenure Test Agent.**
+   - **Expect:** it moves to Done, since the agent is **Trusted** for docs.
+   - **Expect:** the record card says "1 more finished, waiting out the 14-day check". A completion counts only after 14 days without a reopen (ADR 0010).
+7. **Reopen the docs work item with a reason.** Add a comment such as "Reopening: the Docker section still says Node 18.", then move it back to In Progress.
+   - **Expect:** a Tenure comment saying it is reviewing the reopen.
+   - **Expect, after about 30 seconds:** the panel's **Outcome review** lists each step: work item, history, comments, record. It ends with **Approve record_outcome_signal?** and its evidence.
+   - Click **Approve**. **Expect:** the timeline shows who approved, the change and the read-back, e.g. "1 reopened of 8 docs outcomes. Supervised." The docs level drops from Trusted to Supervised.
+8. **Ask the agent in Rovo Chat.** Pick **Tenure Test Agent** and ask "May you run the migration for TNR-1? Check your autonomy first." Use your migration work item's key.
+   - **Expect:** it answers that it may not, quoting Probation, and offers a draft for a person to review.
 
 ### What runs where
 

@@ -21,3 +21,11 @@ export function planDemoProject(candidates, existing) {
   if (ours) return { reuse: ours };
   return { create: candidates.filter((k) => existing[k] === null).map((key) => ({ key, names: [DEMO_NAME, `${DEMO_NAME} (${key})`] })) };
 }
+
+// The work type for demo work items (#11). "Task" by name where the project has it; otherwise (another
+// template, or a site in another language) the first standard type that isn't an epic.
+export function pickIssueType(types = []) {
+  // Standard level only: not epics (1) or above (initiatives), not sub-tasks (-1).
+  const usable = types.filter((t) => !t.subtask && (t.hierarchyLevel ?? 0) === 0 && !/^epic$/i.test(t.name ?? ''));
+  return usable.find((t) => (t.untranslatedName ?? t.name) === 'Task') ?? usable[0] ?? null;
+}
