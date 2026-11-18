@@ -15,18 +15,18 @@ You need a Jira Cloud site with Rovo and Jira admin rights (for the demo project
 1. **Install** Tenure on Jira from the sharing link in our Devpost entry.
    - **Expect:** Apps → **Tenure** opens a page with a **Load demo data** button and an empty table.
 2. **Open Rovo once** and pick **Tenure Test Agent** from the agents list. This creates the agent's Jira account.
-   - **Expect:** Tenure Test Agent shows in Rovo's agent list.
+   - **Expect:** Tenure Test Agent shows in Rovo's agent list, and in a work item's assignee picker.
 3. **Load demo data.** On Apps → Tenure, click **Load demo data** and wait about 20 seconds.
    - **Expect:** a message ending "Done. Created TNR-1 (migration), TNR-2 (docs), TNR-3 (tests). Tenure gate added to the Done transition. Assign the work items to Tenure Test Agent." The keys may differ. On a second run it says the gate is "already on".
    - **Expect:** the table lists **Tenure Test Agent**: **Probation** on migration (2 reverted of 5), **Trusted** on docs (6 clean). It also lists **Cursor (demo)** (Trusted, migration) and **Copilot (demo)** (Supervised, tests).
-   - The project is **TNR** ("Tenure Demo"). If TNR is taken by another project, Tenure uses TNRD, TNR2 or TNR3. It never changes a project it didn't create. Running it twice is safe: the history is replaced and three new work items are added.
+   - The project is **TNR** ("Tenure Demo"). If TNR is taken by another project, Tenure uses TNRD, TNR2 or TNR3. It only reuses a project named exactly "Tenure Demo" (or "Tenure Demo (KEY)"). Running it twice is safe: the history is replaced and three new work items are added.
    - If the message says it could not find "Tenure Test Agent", do step 2, then click again.
-   - If it says the gate could not be added, add it by hand: project settings → Workflows → Edit → each transition into Done → Validate details → **Tenure autonomy gate** → Update workflow.
+   - If it says the gate could not be added, that the workflow is shared with other projects, or that no transition into Done was found, add the gate by hand: project settings → Workflows → Edit → each transition into Done → Validate details → **Tenure autonomy gate** → Update workflow.
 4. **Assign the migration work item to Tenure Test Agent.** It shows in the assignee picker like a person.
    - **Expect, within a few seconds:** a Tenure comment saying the agent is on **Probation** for migration work, that finishing is **denied**, and that the gate is on.
    - **Expect:** the work item moves to In Progress.
    - **Expect:** the **Tenure** panel (apps button under the title) shows the record card: level, record, last outcomes.
-   - **Expect, after about 30 seconds:** a **Mission brief** in the panel: the goal, the constraints and the two past migration failures, each point cited. Click **Refresh** if the panel was already open.
+   - **Expect, after about 30 seconds:** a **Mission brief** in the panel. In our runs it gave the goal, the constraints and the two seeded migration failures, each point cited; a model writes it, so the wording differs. If it shows "The brief could not be prepared", the agent still gets the rule-built brief. Click **Refresh** if the panel was already open.
    - **Expect:** the work item's **Agents** section shows Jira's own run of the agent. It calls `check_autonomy` and hands the work back.
 5. **Try to move it to Done.**
    - **Expect:** the move is blocked with "Tenure: Tenure Test Agent is on Probation for migration work…".

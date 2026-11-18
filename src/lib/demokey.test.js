@@ -33,5 +33,6 @@ test('pickIssueType: Task by name, else the first standard type, never an epic o
   assert.equal(pickIssueType([epic, sub, { id: '3', name: 'Story', hierarchyLevel: 0 }, { id: '4', name: 'Task', hierarchyLevel: 0 }]).id, '4');
   assert.equal(pickIssueType([epic, sub, { id: '5', name: 'Tâche', hierarchyLevel: 0 }]).id, '5'); // a French site
   assert.equal(pickIssueType([epic, sub]), null);
+  assert.equal(pickIssueType([{ id: '6', name: 'Initiative', hierarchyLevel: 2 }, { id: '7', name: 'Tâche', untranslatedName: 'Task', hierarchyLevel: 0 }, { id: '8', name: 'Bug', hierarchyLevel: 0 }]).id, '7');
   assert.equal(pickIssueType(undefined), null);
 });

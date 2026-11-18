@@ -65,7 +65,7 @@ export async function demoProject({ accountId }) {
     await setMeta('demoProjectKey', plan.reuse);
     return { projectKey: plan.reuse, created: false, name: existing[plan.reuse].name };
   }
-  let lastRefusal = '';
+  const refusals = [];
   for (const { key, names } of plan.create) {
     for (const name of names) {
       try {
@@ -76,13 +76,14 @@ export async function demoProject({ accountId }) {
         return { projectKey: key, created: true, name };
       } catch (e) {
         if (e.status !== 400) throw e; // 400: key or name already taken; try the next
-        lastRefusal = e.message.slice(0, 300);
-        console.log(`demo project ${key} "${name}" refused: ${lastRefusal}`);
+        refusals.push(`${key}: ${e.message.slice(0, 200)}`);
+        console.log(`demo project ${key} "${name}" refused: ${e.message.slice(0, 200)}`);
       }
     }
   }
-  // Name the real reason: on a site without Jira Software, say, every key is free but each create fails.
-  throw new Error(`Could not create the demo project with keys ${candidates.join(', ')}. Jira said: ${lastRefusal || 'no reason given'}`);
+  if (!plan.create.length) throw new Error(`Could not create the demo project: keys ${candidates.join(', ')} are all in use. Rename or delete one of them, then load demo data again.`);
+  // Name the real reasons: on a site without Jira Software, say, a key is free but the create fails.
+  throw new Error(`Could not create the demo project. Jira said: ${[...new Set(refusals)].slice(-3).join(' | ')}`);
 }
 
 // The demo project's key, as chosen by step 1 (TNR until then).
@@ -101,7 +102,7 @@ export async function demoHistory() {
 // Step 3: work items for the judge to assign to the test agent.
 export async function demoIssues() {
   const key = await demoKey();
-  const project = await jira(asUser(), route`/rest/api/3/project/${key}`);
+  const project = await jira(asUser(), route`/rest/api/3/project/${key}?expand=issueTypes`);
   const type = pickIssueType(project.issueTypes);
   if (!type) throw new Error(`Project ${key} has no work type Tenure can use for the demo work items.`);
   const out = [];
