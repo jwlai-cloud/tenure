@@ -14,6 +14,7 @@ import * as store from '../store.js';
 import { fallbackFor } from '../lib/fallback.js';
 import { addComment } from '../atlassian.js';
 import { waitingForQueue, needsFallbackCheck } from '../lib/agent.js';
+import { claimViews } from '../lib/brief.js';
 
 // Both runs start from Jira triggers (55 s), so the first queue push may wait longer than a resolver could.
 const PUSH_RETRIES_MS = [2000, 5000, 15000];
@@ -91,13 +92,12 @@ export async function latestBrief(issueKey, assigneeId) {
     if (!stored?.runId || stored.agentId !== assigneeId) return null;
     const run = await briefer.get(stored.runId);
     if (!run) return null;
-    const sourcesOf = (cites) => [...new Set((cites ?? []).map((t) => String(t).split(':').slice(1).join(':')))];
     return {
       status: run.status,
       waiting: waitingForQueue(run),
       at: run.createdAt ?? null,
       summary: run.answer?.summary ?? null,
-      claims: (run.answer?.claims ?? []).map((c) => ({ text: c.text, sources: sourcesOf(c.cites) })),
+      claims: claimViews(run.answer),
     };
   } catch (e) {
     console.warn(`brief for ${issueKey} could not be read: ${e.message}`);

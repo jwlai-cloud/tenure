@@ -63,6 +63,19 @@ const policy = ({ tool, args, run }) => tool.name === 'add_comment' && args.key 
 ```
 
 - Default policy: no write runs without approval.
+- **Precheck (optional, write and irreversible tools):** `precheck(args, ctx)` runs after the model proposes the
+  call and before it is approved (or, for a write the policy allows, before it runs). Return a non-empty string
+  (the reason) to refuse; anything else falsy, or `true`, goes ahead, so `cond && 'reason'` works. A throw, a
+  timeout (15 s, `precheckTimeoutMs`) or an unexpected value also refuses: if the rule can't be checked, nobody
+  is asked. A refusal goes back to the model as the tool result (`refused before approval: <reason>`), no
+  approval is shown, and the timeline shows "Refused <tool>". Raw errors stay in the logs. The precheck gets
+  copies of the arguments and input and can't cite. Keep it read-only (it may run more than once per call), and
+  keep the same rule in `run()`: things change between the precheck and the approved write, and two calls in one
+  turn are checked independently (two reassignments to an owner at 9 of 10 both pass).
+
+```js
+precheck: async ({ owner }, ctx) => ((await openItems(ctx, owner)) >= 10 ? `${owner} already owns 10 or more open items` : undefined),
+```
 - The runtime stores each tool call before running it, so `ctx.idempotencyKey` stays the same if a step is retried after a crash. Pass it to the API when it supports one. Otherwise check before you write (for example, look for a comment that carries the key).
 - After a write, read the change back and return it (`{ commentId, readBack: '...' }`). The timeline shows it as "changed / read back".
 - Writes made with `asApp()` show the app as the actor in Jira and Confluence. The run record keeps who approved each write.
@@ -126,6 +139,15 @@ run.answer = {
 - A call a person approved or rejected returns a decision token (`c3:decision`) in its tool result, so the
   model can cite "the comment was rejected" and the claim survives grounding. For an approved call the token is
   citable only if the write then succeeded. `cite('decision')` is reserved.
+- A `read` tool that ran and threw returns a failure token (`c2:failed`) with its error. A claim that cites it
+  survives grounding, marked `failed: true` ("could not open X"); the timeline shows it as "Could not read". It
+  proves only that the read failed, nothing about the item. Successful reads are unchanged, refused calls (bad
+  arguments, unknown tool) and failed writes get no failure token, and `cite('failed')` is reserved.
+- Limits: a claim that mixes a failure token with real tokens is dropped. A claim citing only failure tokens is
+  kept with the model's own text, which grounding can't read, so `failed: true` is the signal: render those
+  claims as "could not read", never as findings (`AgentTimeline` does). The free summary needs at least one
+  claim backed by a real read. In evals, failure claims never satisfy `cites` or `answerIncludes`; use
+  `failureIncludes: ['could not be opened']` to expect one.
 - Ungrounded answers (stopped, cancelled, failed, cut) carry `actions` too: writes may have run before the stop.
 - Long `args` in `actions` are cut to a 500-character string.
 
@@ -368,7 +390,7 @@ Then, from the hub, one app at a time: `EVAL_TOKEN=... scripts/live-evals.sh <we
 - A scenario that hits that limit, doesn't finish within about 6.5 minutes, or gets an HTTP error (424, 429, 5xx) waits 60 s and is retried once. If it still can't run it counts as **not run**, not as a fail.
 - Each start carries a nonce, so a late job from an earlier start, or a duplicate delivery, can't answer for the current one.
 - It prints passed / run and not run, and exits non-zero unless everything ran and passed.
-- Failure reasons are in `forge logs`. Each scenario's result and `recording` are in KVS under `evals:status:<n>`, to copy into the replay scenario.
+- Failure reasons are in `forge logs`, with one cost line per scenario that ran: `{"evalCost":n,"name","state","costUsd","tokensIn","tokensOut"}` (stale or redelivered jobs log none), so `forge logs | grep evalCost` sums the spend. Drop an app's own cost wrapper in the same change that syncs this, or every scenario is logged twice. A run that threw logs `costUsd: null` with `error: "run threw; cost unknown"`. A run that a newer start replaced mid-run still logs its line. Each scenario's result and `recording` are in KVS under `evals:status:<n>`, to copy into the replay scenario.
 - A live run of 10 scenarios costs about $0.50 to $0.70 at the rates above: the apps measured $0.05 to $0.07 per scenario (the sample scenario alone is about $0.02). Live evals run once per app at sprint end.
 
 A scenario fails if the status isn't `done` (unless `expect.status` says otherwise), the answer isn't

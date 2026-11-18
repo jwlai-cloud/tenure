@@ -40,11 +40,18 @@ export function notReadIn(texts, ctx) {
 
 // Writes may only touch the agent, work type and work item the run is about. A model steered by
 // work item text gets an error back instead of a proposal against someone else.
-function sameTarget({ agentId, workType, workItem }, ctx) {
+// Returns the reason a write targets the wrong agent, work type or work item, else undefined. Also the
+// write tools' precheck, so a bad proposal is refused before a person is asked to approve it.
+export function targetProblem({ agentId, workType, workItem }, ctx) {
   const i = ctx.input ?? {};
-  if (agentId !== i.agentId) throw new Error(`agentId must be this run's agent (${i.agentId}).`);
-  if (workType !== i.workType) throw new Error(`workType must be this run's work type (${i.workType}).`);
-  if (workItem !== undefined && workItem !== i.issueKey) throw new Error(`workItem must be this run's work item (${i.issueKey}).`);
+  if (agentId !== i.agentId) return `agentId must be this run's agent (${i.agentId}).`;
+  if (workType !== i.workType) return `workType must be this run's work type (${i.workType}).`;
+  if (workItem !== undefined && workItem !== i.issueKey) return `workItem must be this run's work item (${i.issueKey}).`;
+  return undefined;
+}
+function sameTarget(args, ctx) {
+  const problem = targetProblem(args, ctx);
+  if (problem) throw new Error(problem);
 }
 const trim = (s, n) => (String(s ?? '').length > n ? `${String(s).slice(0, n)}…` : String(s ?? ''));
 
@@ -289,6 +296,7 @@ export function makeTools({ jira, route, store }) {
       required: ['agentId', 'workType', 'type', 'workItem', 'evidence'],
       additionalProperties: false,
     },
+    precheck: ({ agentId, workType, workItem }, ctx) => targetProblem({ agentId, workType, workItem }, ctx),
     async run({ agentId, agentName, workType, type, workItem, evidence }, ctx) {
       sameTarget({ agentId, workType, workItem }, ctx);
       // The runtime keeps idempotencyKey stable across retries, so a retried step adds nothing.
@@ -313,6 +321,7 @@ export function makeTools({ jira, route, store }) {
       required: ['agentId', 'workType', 'level', 'reason'],
       additionalProperties: false,
     },
+    precheck: ({ agentId, workType }, ctx) => targetProblem({ agentId, workType }, ctx),
     async run({ agentId, workType, level, reason }, ctx) {
       sameTarget({ agentId, workType }, ctx);
       const before = await store.record(agentId, workType);

@@ -86,7 +86,7 @@ const App = () => {
           {brief.status === 'done' &&
             brief.claims.map((c, i) => (
               <Text key={i}>
-                • {c.text} {c.sources.length ? <Em>({c.sources.join(', ')})</Em> : null}
+                {c.failed ? <>• Could not read: <Em>{c.text}</Em></> : <>• {c.text} {c.sources.length ? <Em>({c.sources.join(', ')})</Em> : null}</>}
               </Text>
             ))}
           {['stopped', 'failed'].includes(brief.status) && <Text>The brief could not be prepared. The agent gets the rule-built brief instead.</Text>}
