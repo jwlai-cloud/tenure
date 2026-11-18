@@ -1,5 +1,11 @@
 # Tenure progress
 
+## 2026-11-18 — #43: blank UI Kit pages are a Forge deploy issue
+
+- Forge CLI 15.1 (`@forge/bundler` 7.3.2) builds each UI Kit resource as a classic script. It only adds an ES module "worker" bundle, the only kind that can contain `import.meta`, when `EXP_FORGE_UI_WORKER_RUNTIME=true`. That isn't set here, and nothing in `src/`, `vendor/` or `@forge/react`/`@forge/bridge` uses `import.meta`.
+- So the failing script isn't Tenure's. Workaround in the README: redeploy, then touch a frontend file and redeploy, then check every page after the production deploy.
+- #22 closed: the tools were done; the PR diff, CI and review reads come from Bitbucket signals (ADR 0011).
+
 ## 2026-11-13 — #5: MCP from Claude Code works
 
 - The user turned on "Expose tools via external MCP endpoint" and signed in to `tenure-dev` (the hub's `.mcp.json`).

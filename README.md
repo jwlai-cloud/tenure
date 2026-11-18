@@ -86,6 +86,16 @@ forge logs -e development --since 15m
 - A scope change is a major version: add `--approve MAJOR_VERSION_RULE` to `forge deploy`, then upgrade the install.
 - Each successful tool call (Rovo or MCP) writes one line to `forge logs`: `tool <name> <key> action=… agent=… -> <result>`. A failed call logs `action <module> failed`.
 
+### If a page is blank after a deploy
+
+Sometimes, after `forge deploy`, the Tenure page and issue panel show only a title. The browser console shows `Cannot use 'import.meta' outside a module` and an iframe bridge handshake timeout (#43).
+
+- **Cause:** not Tenure's code. Forge CLI 15 builds UI Kit pages as classic scripts, and Tenure's bundle has no `import.meta`. Forge only builds an ES module bundle when `EXP_FORGE_UI_WORKER_RUNTIME=true` is set, and we don't set it. The failing script comes from the Forge side of the deploy. Both cases so far came with a flaky deploy; one printed `Could not perform some linting actions ... "fetch failed"`.
+- **Fix:**
+  1. Run `forge deploy -e development` again and reload the page.
+  2. If it is still blank, change any file under `src/frontend/` (a comment is enough) and deploy again. A new bundle gets a new upload, which fixed the first case after a plain redeploy didn't.
+- **Before judging:** after the production deploy, open the Tenure page and one issue panel and check that both render.
+
 ## Evals
 
 The Outcome Reviewer has 10 golden scenarios in `evals/scenarios.js`. Tools are replaced by fixtures, so evals never touch a site.
