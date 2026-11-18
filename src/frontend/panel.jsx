@@ -51,7 +51,7 @@ const App = () => {
       {record ? (
         <Stack space="space.100">
           <Inline space="space.100" alignBlock="center">
-            <Heading as="h3">{record.agentName}</Heading>
+            <Heading as="h3" size="large">{record.agentName}</Heading>
             <Lozenge appearance={APPEARANCE[record.level]} isBold>{record.level}</Lozenge>
           </Inline>
           <Text>Work type: {workType}</Text>
@@ -63,7 +63,7 @@ const App = () => {
           )}
           {record.recent.length > 0 && (
             <Stack space="space.050">
-              <Heading as="h4">Recent outcomes</Heading>
+              <Heading as="h4" size="medium">Recent outcomes</Heading>
               {record.recent.map((s, i) => (
                 <Text key={i}>
                   {LABEL[s.type] ?? s.type} · {s.issueKey ?? ''} {s.note ? <Em>{s.note}</Em> : null}
@@ -80,7 +80,7 @@ const App = () => {
 
       {brief && (
         <Stack space="space.050">
-          <Heading as="h4">Mission brief</Heading>
+          <Heading as="h4" size="medium">Mission brief</Heading>
           {['queued', 'running'].includes(brief.status) && <Text>{brief.waiting ? WAITING : 'Preparing the brief…'}</Text>}
           {brief.status === 'done' && brief.summary && <Text>{brief.summary}</Text>}
           {brief.status === 'done' &&
@@ -95,7 +95,7 @@ const App = () => {
 
       {reviews.map((v) => (
         <Stack key={v.runId} space="space.100">
-          <Heading as="h4">Outcome review: {v.event === 'taken_over' ? 'taken over by a person' : 'reopened'}</Heading>
+          <Heading as="h4" size="medium">Outcome review: {v.event === 'taken_over' ? 'taken over by a person' : 'reopened'}</Heading>
           {v.waiting && <Text>{WAITING}</Text>}
           {v.answer?.summary && <Text>{v.answer.summary}</Text>}
           <AgentTimeline view={v} busy={busy} onApprove={(callId) => decide('approveReview', v.runId, callId)} onReject={(callId) => decide('rejectReview', v.runId, callId)} />
@@ -105,14 +105,14 @@ const App = () => {
 
       {run?.outcome && (
         <Stack space="space.050">
-          <Heading as="h4">Last test agent run</Heading>
+          <Heading as="h4" size="medium">Last test agent run</Heading>
           <Text>check_autonomy: {run.decision?.decision}. {run.outcome}</Text>
         </Stack>
       )}
 
       {run?.reported?.length > 0 && (
         <Stack space="space.050">
-          <Heading as="h4">Runs reported by agents</Heading>
+          <Heading as="h4" size="medium">Runs reported by agents</Heading>
           {run.reported.slice(-3).reverse().map((r, i) => (
             <Text key={i}>
               {new Date(r.at).toLocaleString()}: {r.summary}
@@ -125,7 +125,7 @@ const App = () => {
 
       {peers.length > 0 && (
         <Stack space="space.050">
-          <Heading as="h4">Agents on {workType} work</Heading>
+          <Heading as="h4" size="medium">Agents on {workType} work</Heading>
           {peers.map((p, i) => (
             <Inline key={i} space="space.100" alignBlock="center">
               <Lozenge appearance={APPEARANCE[p.level]}>{p.level}</Lozenge>

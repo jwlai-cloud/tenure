@@ -86,6 +86,14 @@ forge logs -e development --since 15m
 - A scope change is a major version: add `--approve MAJOR_VERSION_RULE` to `forge deploy`, then upgrade the install.
 - Each successful tool call (Rovo or MCP) writes one line to `forge logs`: `tool <name> <key> action=… agent=… -> <result>`. A failed call logs `action <module> failed`.
 
+### If a page is blank after a deploy
+
+Sometimes, after `forge deploy`, a Tenure page shows only Jira's title and a grey loading bar that stays for more than 30 seconds (#43). Cause unknown; 3 cases so far.
+
+- **Try first:** make a small change in a file under `src/frontend/` (adding a comment line is enough; no need to commit it), deploy again, and reload the page. This worked in the one case we tried it (18 Nov). A plain redeploy of the same files worked once and failed once (12 Nov).
+- **Ignore** `Cannot use 'import.meta' outside a module` in the console. It also shows on pages that render fine, and Tenure's bundles don't contain `import.meta`.
+- **After the production deploy for the submission:** open the Tenure page and one issue panel, and check that both render.
+
 ## Evals
 
 The Outcome Reviewer has 10 golden scenarios in `evals/scenarios.js`. Tools are replaced by fixtures, so evals never touch a site.
