@@ -88,11 +88,11 @@ forge logs -e development --since 15m
 
 ### If a page is blank after a deploy
 
-Sometimes, after `forge deploy`, a Tenure page shows only Jira's title and a grey loading bar that never goes away (#43).
+Sometimes, after `forge deploy`, a Tenure page shows only Jira's title and a grey loading bar that stays for more than 30 seconds (#43). Cause unknown; 3 cases so far.
 
-- **Fix:** change any file under `src/frontend/` and deploy again. Checked on 18 Nov: the Tenure page stayed blank after a deploy with no frontend change, and rendered after a deploy with one. A plain redeploy fixed it once (12 Nov) and failed once.
+- **Try first:** make a small change in a file under `src/frontend/` (adding a comment line is enough; no need to commit it), deploy again, and reload the page. This worked in the one case we tried it (18 Nov). A plain redeploy of the same files worked once and failed once (12 Nov).
 - **Ignore** `Cannot use 'import.meta' outside a module` in the console. It also shows on pages that render fine, and Tenure's bundles don't contain `import.meta`.
-- **Before judging:** after the production deploy, open the Tenure page and one issue panel and check that both render.
+- **After the production deploy for the submission:** open the Tenure page and one issue panel, and check that both render.
 
 ## Evals
 
