@@ -2,7 +2,9 @@
 //   replay: recorded model replies, in `npm test` (fast, free)
 //   live:   the real model, inside Forge (a web trigger in the app), to measure the pass rate
 // Tools are replaced by the scenario's fixtures in both modes, so evals never touch a real site.
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { createAgent } from './index.js';
+import { isTaken } from '@codegeist/llm';
 import { memoryKvs, memoryQueue, drain, scriptedChat } from './testing.js';
 
 /**
@@ -88,6 +90,9 @@ export async function runEvals(agentConfig, scenarios, opts = {}) {
   return { passed, total: results.length, rate: results.length ? passed / results.length : 0, results };
 }
 
+// Constant-time comparison of a request secret (#40). Hashing first gives equal-length buffers.
+const sameSecret = (given, expected) => typeof given === 'string' && timingSafeEqual(createHash('sha256').update(given).digest(), createHash('sha256').update(String(expected)).digest());
+
 // Forge's per-site, per-minute token limit. The real text seen in the apps: "reached its limit of 500000 tokens
 // for model anthropic.claude-sonnet-5". "token usage limit" covers the shorter wording in Tenure's report.
 export const isTokenLimit = (text) => /token usage limit|limit of \d+ tokens/i.test(String(text ?? ''));
@@ -112,7 +117,7 @@ export function liveEvalHandlers({ agentConfig, scenarios, chat, kvs, queue, che
   const pick = (req) => {
     const t = token();
     const n = Number(req?.queryParameters?.scenario?.[0]);
-    if (!t || req?.headers?.['x-eval-token']?.[0] !== t || !Number.isInteger(n) || !scenarios[n]) return null;
+    if (!t || !sameSecret(req?.headers?.['x-eval-token']?.[0], t) || !Number.isInteger(n) || !scenarios[n]) return null;
     return n;
   };
   // A job may run only while its own start is still pending: not after a newer start, not twice.
@@ -141,6 +146,15 @@ export function liveEvalHandlers({ agentConfig, scenarios, chat, kvs, queue, che
       const n = event?.body?.evalScenario;
       const nonce = event?.body?.nonce;
       if (!Number.isInteger(n) || !scenarios[n] || !(await current(n, nonce))) return; // stale or duplicate job
+      // Claim the nonce before any model call. Forge redelivers a job whose consumer timed out (300 s) while the
+      // first run may still be going; the redelivery finds the claim and spends nothing (#40).
+      try {
+        await kvs.set(`evals:claim:${n}:${nonce}`, 1, { keyPolicy: 'FAIL_IF_EXISTS', ttl: { value: 1, unit: 'DAYS' } });
+      } catch (e) {
+        // A KVS fault also skips: never risk a second paid run. The scenario then reads notrun after 330 s.
+        log({ eval: n, skipped: isTaken(e) ? 'already claimed' : 'claim failed (KVS error)', error: String(e?.message ?? e) });
+        return;
+      }
       let result;
       try {
         const app = checks(scenarios[n]) ?? {};
