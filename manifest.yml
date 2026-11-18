@@ -149,6 +149,11 @@ modules:
       events:
         - avi:jira:assigned:issue
         - avi:jira:updated:issue
+  scheduledTrigger:
+    # Re-pushes agent runs whose queue push failed or whose step job was lost (shared runtime sweep()).
+    - key: agent-sweep-trigger
+      function: agent-sweep
+      interval: fiveMinute
   consumer:
     - key: tenure-jobs-consumer
       queue: tenure-jobs
@@ -186,6 +191,8 @@ modules:
     - key: agent-step
       handler: index.agentStep
       timeoutSeconds: 300
+    - key: agent-sweep
+      handler: index.agentSweep
     - key: resolver
       handler: index.handler
     - key: actions

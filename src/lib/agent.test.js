@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pickAgent, nameId } from './agent.js';
+import { pickAgent, nameId, waitingForQueue } from './agent.js';
 
 const person = { accountId: 'p1', name: 'Lee', isAgent: false };
 const bot = { accountId: 'a1', name: 'Bot', isAgent: true };
@@ -24,4 +24,11 @@ test('agent assignee used when the caller names no agent', () => {
 
 test('name-only ledger ID is stable', () => {
   assert.equal(nameId(' Claude Code '), 'name:claude code');
+});
+
+test('waitingForQueue: only a queued run whose push failed', () => {
+  assert.equal(waitingForQueue({ status: 'queued', reason: 'waiting for the queue; sweep() will push it again' }), true);
+  assert.equal(waitingForQueue({ status: 'queued' }), false); // pushed, step not started yet
+  assert.equal(waitingForQueue({ status: 'running', reason: 'waiting for the queue; sweep() will push it again' }), false);
+  assert.equal(waitingForQueue(null), false);
 });

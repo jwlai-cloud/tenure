@@ -13,6 +13,10 @@ import { jira } from '../atlassian.js';
 import * as store from '../store.js';
 import { fallbackFor } from '../lib/fallback.js';
 import { addComment } from '../atlassian.js';
+import { waitingForQueue } from '../lib/agent.js';
+
+// Both runs start from Jira triggers (55 s), so the first queue push may wait longer than a resolver could.
+const PUSH_RETRIES_MS = [2000, 5000, 15000];
 
 // Approving changes an agent's standing, so only a project admin or a Jira admin may.
 // (On the dev site the project lead and site admin has ADMINISTER but not ADMINISTER_PROJECTS.)
@@ -68,7 +72,7 @@ export async function startBrief({ issueKey, agentId, agentName }, onceKey) {
     return null; // duplicate delivery
   }
   try {
-    const { runId } = await briefer.start({ goal: briefGoal({ issueKey, agentName }), input: { issueKey, projectOnly: true } });
+    const { runId } = await briefer.start({ goal: briefGoal({ issueKey, agentName }), input: { issueKey, projectOnly: true }, pushRetryDelaysMs: PUSH_RETRIES_MS });
     await kvs.set(`brief:${issueKey}`, { runId, agentId });
     return runId;
   } catch (e) {
@@ -90,6 +94,7 @@ export async function latestBrief(issueKey, assigneeId) {
     const sourcesOf = (cites) => [...new Set((cites ?? []).map((t) => String(t).split(':').slice(1).join(':')))];
     return {
       status: run.status,
+      waiting: waitingForQueue(run),
       at: run.createdAt ?? null,
       summary: run.answer?.summary ?? null,
       claims: (run.answer?.claims ?? []).map((c) => ({ text: c.text, sources: sourcesOf(c.cites) })),
@@ -117,7 +122,9 @@ export async function startReview(input, onceKey) {
   }
   let runId;
   try {
-    ({ runId } = await reviewer.start({ goal: reviewGoal(input), input })); // throws if the first step can't be queued
+    // If the queue refuses every push, the run stays queued and agentSweep pushes it later; start still
+    // throws on other errors (e.g. storage), and then the caller falls back.
+    ({ runId } = await reviewer.start({ goal: reviewGoal(input), input, pushRetryDelaysMs: PUSH_RETRIES_MS }));
   } catch (e) {
     await kvs.delete(onceKey_(input, onceKey)).catch(() => {}); // let a later delivery try again
     throw e;
@@ -139,7 +146,7 @@ export async function reviewsFor(issueKey, limit = 2) {
   const views = [];
   for (const runId of await runIds(issueKey, limit)) {
     const run = await reviewer.get(runId);
-    if (run) views.push({ runId, event: run.input?.event ?? null, ...timelineRows(run, await reviewer.trace(runId)), answer: run.answer ?? null });
+    if (run) views.push({ runId, event: run.input?.event ?? null, ...timelineRows(run, await reviewer.trace(runId)), answer: run.answer ?? null, waiting: waitingForQueue(run) });
   }
   return views;
 }
@@ -174,5 +181,18 @@ export async function afterStep(runId) {
   } catch (e) {
     await kvs.delete(key).catch(() => {});
     throw e;
+  }
+}
+
+// Five-minute scheduled trigger: re-push runs whose queue push failed or whose step job was lost.
+// One sweep per agent name; one failing must not stop the other.
+export async function sweepAll() {
+  for (const [name, a] of [['reviewer', reviewer], ['mission-brief', briefer]]) {
+    try {
+      const out = await a.sweep();
+      if (out?.pushed || out?.failed) console.log(`sweep ${name}: ${JSON.stringify(out)}`);
+    } catch (e) {
+      console.error(`sweep ${name} failed: ${e.message}`);
+    }
   }
 }

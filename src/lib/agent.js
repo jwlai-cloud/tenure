@@ -14,3 +14,7 @@ export function pickAgent({ agentAccountId, agentName, assignee } = {}) {
 
 // Ledger ID for an agent with no Jira account (e.g. Claude Code over MCP).
 export const nameId = (name) => `name:${String(name).trim().toLowerCase()}`;
+
+// A run whose first queue push failed stays queued with this reason until the shared runtime's
+// sweep() pushes it again (up to about 10 minutes; hub ADR on queue backoff, #22).
+export const waitingForQueue = (run) => run?.status === 'queued' && /^waiting for the queue/.test(String(run?.reason ?? ''));

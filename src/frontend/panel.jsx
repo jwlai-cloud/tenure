@@ -3,6 +3,7 @@ import ForgeReconciler, { Text, Stack, Inline, Button, SectionMessage, Spinner, 
 import { invoke } from '@forge/bridge';
 import { AgentTimeline } from '@codegeist/agent/timeline.jsx';
 
+const WAITING = 'Waiting for the queue. Tenure tries again within about 10 minutes; click Refresh then.';
 const APPEARANCE = { Probation: 'removed', Supervised: 'moved', Trusted: 'success' };
 const LABEL = { completed: 'Done', merged_clean: 'Merged clean', changes_requested: 'Sent back', reopened: 'Reopened', taken_over: 'Taken over', reverted: 'Reverted', build_failed: 'Broke build' };
 
@@ -80,7 +81,7 @@ const App = () => {
       {brief && (
         <Stack space="space.050">
           <Heading as="h4">Mission brief</Heading>
-          {['queued', 'running'].includes(brief.status) && <Text>Preparing the brief…</Text>}
+          {['queued', 'running'].includes(brief.status) && <Text>{brief.waiting ? WAITING : 'Preparing the brief…'}</Text>}
           {brief.status === 'done' && brief.summary && <Text>{brief.summary}</Text>}
           {brief.status === 'done' &&
             brief.claims.map((c, i) => (
@@ -95,6 +96,7 @@ const App = () => {
       {reviews.map((v) => (
         <Stack key={v.runId} space="space.100">
           <Heading as="h4">Outcome review: {v.event === 'taken_over' ? 'taken over by a person' : 'reopened'}</Heading>
+          {v.waiting && <Text>{WAITING}</Text>}
           {v.answer?.summary && <Text>{v.answer.summary}</Text>}
           <AgentTimeline view={v} busy={busy} onApprove={(callId) => decide('approveReview', v.runId, callId)} onReject={(callId) => decide('rejectReview', v.runId, callId)} />
         </Stack>
