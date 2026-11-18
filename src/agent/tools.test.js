@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import { makeTools } from './tools.js';
 import { score, effectiveLevel } from '../lib/score.js';
 
+// Fixed clock for the approved-level check: from 15 Nov 2026 the seeded completions settle (ADR 0010)
+// and would end the override, so a real clock made these tests fail by date.
+const NOW = Date.parse('2026-11-13T12:00:00Z');
+
 // In-memory ledger with the same shape as src/store.js.
 function fakeStore(seed = {}) {
   const recs = structuredClone(seed);
@@ -10,7 +14,7 @@ function fakeStore(seed = {}) {
   const k = (a, w) => `${a}:${w}`;
   const record = async (agentId, workType) => {
     const r = recs[k(agentId, workType)] ?? { agentId, workType, signals: [] };
-    return { ...r, ...effectiveLevel(score(r.signals, undefined, Date.parse('2026-12-01')), ovr[k(agentId, workType)], r.signals) };
+    return { ...r, ...effectiveLevel(score(r.signals, undefined, Date.parse('2026-12-01')), ovr[k(agentId, workType)], r.signals, NOW) };
   };
   return {
     recs,
