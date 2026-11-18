@@ -13,7 +13,7 @@ import { jira } from '../atlassian.js';
 import * as store from '../store.js';
 import { fallbackFor } from '../lib/fallback.js';
 import { addComment } from '../atlassian.js';
-import { waitingForQueue } from '../lib/agent.js';
+import { waitingForQueue, needsFallbackCheck } from '../lib/agent.js';
 
 // Both runs start from Jira triggers (55 s), so the first queue push may wait longer than a resolver could.
 const PUSH_RETRIES_MS = [2000, 5000, 15000];
@@ -194,5 +194,14 @@ export async function sweepAll() {
     } catch (e) {
       console.error(`sweep ${name} failed: ${e.message}`);
     }
+  }
+  // A review the sweep failed (queue down, step timing out) gets the rule fallback, like one that
+  // failed in a step. afterStep is idempotent, so runs it already handled are skipped.
+  try {
+    for (const run of await reviewer.list({ limit: 20 })) {
+      if (needsFallbackCheck(run)) await afterStep(run.id).catch((e) => console.error(`fallback for ${run.id} failed: ${e.message}`));
+    }
+  } catch (e) {
+    console.error(`sweep fallback check failed: ${e.message}`);
   }
 }

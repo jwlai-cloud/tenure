@@ -202,6 +202,7 @@ modules:
       timeoutSeconds: 300
     - key: agent-sweep
       handler: index.agentSweep
+      timeoutSeconds: 55
     - key: resolver
       handler: index.handler
     - key: actions
