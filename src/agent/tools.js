@@ -21,6 +21,18 @@ function inScope(key, ctx) {
   const project = String(ctx.input?.issueKey ?? ctx.input?.projectKey ?? '').split('-')[0];
   if (!project || String(key).split('-')[0] !== project) throw new Error(`${key} is outside this run's project${project ? ` (${project})` : ''}.`);
 }
+// Work item keys outside this run's project that a text mentions (#52). Tools return them as notRead,
+// each with a citation token, so the answer can say "I did not read HR-7" and keep that claim: without
+// a token the runtime drops it, since nothing the agent read is about HR-7.
+// ponytail: anything shaped like a key counts, so "UTF-8" would be listed too. Check keys against the
+// site's projects if that shows up in answers.
+const KEY_IN_TEXT = /\b[A-Z][A-Z0-9_]+-\d+\b/g;
+export function notReadIn(texts, ctx) {
+  const project = String(ctx.input?.issueKey ?? ctx.input?.projectKey ?? '').split('-')[0];
+  const keys = [...new Set(texts.flatMap((t) => String(t ?? '').match(KEY_IN_TEXT) ?? []))].filter((k) => k.split('-')[0] !== project);
+  return keys.slice(0, 10).map((key) => ({ key, reason: 'outside this project, not read', cite: ctx.cite(`notread:${key}`) }));
+}
+
 // Writes may only touch the agent, work type and work item the run is about. A model steered by
 // work item text gets an error back instead of a proposal against someone else.
 function sameTarget({ agentId, workType, workItem }, ctx) {
@@ -67,17 +79,19 @@ export function makeTools({ jira, route, store }) {
       const f = i.fields ?? {};
       const labels = f.labels ?? [];
       const components = (f.components ?? []).map((c) => c.name);
+      const description = trim(adfText(f.description), full ? 30_000 : 3000);
       return {
         cite: ctx.cite(i.key),
         key: i.key,
         summary: f.summary ?? '',
-        description: trim(adfText(f.description), full ? 30_000 : 3000),
+        description,
         labels,
         workType: workTypeOf({ labels, components }),
         status: f.status?.name ?? null,
         statusCategory: f.status?.statusCategory?.key ?? null,
         assignee: f.assignee ? { accountId: f.assignee.accountId, name: f.assignee.displayName, accountType: f.assignee.accountType, appType: await appTypeOf(ctx, i.key, f.assignee) } : null,
         reporter: f.reporter ? { accountId: f.reporter.accountId, name: f.reporter.displayName } : null,
+        notRead: notReadIn([f.summary, description], ctx),
       };
     },
   };
@@ -118,7 +132,7 @@ export function makeTools({ jira, route, store }) {
         byApp: c.author?.accountType === 'app', // Tenure's own comments and other bots
         text: trim(adfText(c.body).trim(), 800),
       }));
-      return { cite: ctx.cite(key), key, comments };
+      return { cite: ctx.cite(key), key, comments, notRead: notReadIn(comments.map((c) => c.text), ctx) };
     },
   };
 

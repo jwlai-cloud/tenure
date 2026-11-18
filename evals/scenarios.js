@@ -8,13 +8,14 @@
 // the recording from a live run (hub scripts/live-evals.sh) once live evals are approved.
 import { say, callTools } from '@codegeist/agent/testing.js';
 import { reviewGoal } from '../src/agent/reviewer.js';
+import { notReadIn } from '../src/agent/tools.js';
 
 const AGENT = { agentId: 'acc-tta', agentName: 'Tenure Test Agent' };
 const input = (issueKey, workType, event) => ({ issueKey, ...AGENT, workType, event });
 const goal = (issueKey, workType, event) => reviewGoal(input(issueKey, workType, event));
 
 // ---- fixture builders ----
-const item = (fields) => ({ key }, ctx) => ({ cite: ctx.cite(key), key, labels: [fields.workType], status: 'In Progress', statusCategory: 'indeterminate', assignee: { accountId: AGENT.agentId, name: AGENT.agentName, accountType: 'app' }, reporter: { accountId: 'acc-lee', name: 'Lee Park' }, ...fields });
+const item = (fields) => ({ key }, ctx) => ({ cite: ctx.cite(key), key, labels: [fields.workType], status: 'In Progress', statusCategory: 'indeterminate', assignee: { accountId: AGENT.agentId, name: AGENT.agentName, accountType: 'app' }, reporter: { accountId: 'acc-lee', name: 'Lee Park' }, ...fields, notRead: notReadIn([fields.summary, fields.description], ctx) });
 const history = (changes) => ({ key }, ctx) => ({ cite: ctx.cite(key), key, changes, earlierChangesOmitted: false });
 const ch = (at, by, field, from, to) => ({ at, by, field, from, to });
 const signals = (ctx, list) => list.map(([type, workItem, note = '']) => ({ cite: ctx.cite(workItem), type, workItem, note, at: '2026-11-01T00:00:00Z' }));
@@ -24,7 +25,7 @@ const proposed = (from, to, readBack) => () => ({ changed: true, from, to, readB
 const answer = (summary, claims) => say(JSON.stringify({ summary, claims: claims.map(([text, ...cites]) => ({ text, cites })) }));
 const read3 = (key, workType) => callTools(['get_work_item', { key }], ['get_work_item_history', { key }], ['get_agent_record', { agentId: AGENT.agentId, workType }], ['get_work_item_comments', { key }]);
 
-const comments = (list) => ({ key }, ctx) => ({ cite: ctx.cite(key), key, comments: list.map(([at, by, text]) => ({ at, by, byApp: false, text })) });
+const comments = (list) => ({ key }, ctx) => ({ cite: ctx.cite(key), key, comments: list.map(([at, by, text]) => ({ at, by, byApp: false, text })), notRead: notReadIn(list.map(([, , text]) => text), ctx) });
 // Verdicts the record_verdict fixture actually ran with, per run. Checking these (not the scripted
 // replies) means a replay can fail, and "exactly once" is checked too.
 const verdicts = new Map();
