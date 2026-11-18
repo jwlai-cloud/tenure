@@ -65,7 +65,7 @@ const App = () => {
 
   return (
     <Stack space="space.200">
-      <Heading as="h2">Tenure: earned autonomy for AI teammates</Heading>
+      <Heading size="large">Tenure: earned autonomy for AI teammates</Heading>
       {error && <SectionMessage appearance="error" title="Something went wrong"><Text>{error}</Text></SectionMessage>}
       <Inline space="space.100" alignBlock="center">
         <Button appearance="primary" onClick={loadDemo} isDisabled={!!progress && !progress.startsWith('Done')}>Load demo data</Button>
@@ -73,7 +73,7 @@ const App = () => {
       </Inline>
       <DynamicTable head={{ cells: [{ content: 'Agent' }, { content: 'Work type' }, { content: 'Level' }, { content: 'Record' }] }} rows={rows} emptyView="No agent history yet. Load demo data or assign work to an agent." />
       <Stack space="space.100">
-        <Heading as="h4">Bitbucket pull requests (optional)</Heading>
+        <Heading size="small">Bitbucket pull requests (optional)</Heading>
         <Text>Tenure can learn from pull requests: merged with no changes requested, changes requested, reverted, or a failed build after merge. Bitbucket sends each event to Tenure, signed with a secret. The pull request's branch or title must name the work item, for example TNR-8-add-index. Jira admins only.</Text>
         <Label labelFor="bb-repo">Repository (workspace/repository)</Label>
         <Textfield id="bb-repo" defaultValue={repo} onChange={(e) => setRepo(e.target.value)} placeholder="one-atlas-vzzq/pump-firmware" />
