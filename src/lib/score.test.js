@@ -104,6 +104,8 @@ test('an approved level holds through a completion that does not count yet', () 
   const override = { level: 'Supervised', at: '2026-11-25T00:00:00Z' };
   const pending = [{ type: 'completed', issueKey: 'A', at: '2026-11-26T00:00:00Z' }];
   assert.equal(effectiveLevel({ level: 'Probation' }, override, pending, NOW).level, 'Supervised');
+  // Intended: a completion from before the approval that settles after it is new evidence, so it ends the
+  // approved level, even when that demotes the agent (the safe direction).
   const counted = [{ type: 'completed', issueKey: 'A', at: '2026-11-12T00:00:00Z' }]; // counts from 26 Nov, after the override
   assert.equal(effectiveLevel({ level: 'Probation' }, override, counted, NOW).level, 'Probation');
 });
