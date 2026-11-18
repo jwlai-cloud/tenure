@@ -350,7 +350,13 @@ import { chat } from '@forge/llm';
 import { kvs } from '@forge/kvs';
 import { Queue } from '@forge/events';
 import { liveEvalHandlers } from '@codegeist/agent/evals.js';
-const evals = liveEvalHandlers({ agentConfig, scenarios, chat, kvs, queue: new Queue({ key: 'live-evals' }) });
+const evals = liveEvalHandlers({
+  agentConfig, scenarios, chat, kvs, queue: new Queue({ key: 'live-evals' }),
+  // Optional: this app's own checks, run on every live result (#37). For example:
+  //   checks: (s) => ({ failures: (r) => s.verify?.(r) ?? [] }),                                   // Tenure
+  //   checks: (s) => ({ failures: (r) => extraFailures(s.expect, r.run, r.recording) }),           // DK, DDG
+  //   checks: (s) => { const w = withWriteLog(s); return { scenario: w.scenario, failures: (r) => appChecks(s, r.run, w.writes, w.verdicts) }; }, // Provenance
+});
 export const liveEvals = (req) => evals.trigger(req); // ?scenario=n&start=<nonce> queues; ?scenario=n polls
 export const liveEvalsRun = (event) => evals.consumer(event);
 ```

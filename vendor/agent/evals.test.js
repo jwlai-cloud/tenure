@@ -203,3 +203,51 @@ test('live evals: pending past the consumer timeout reads as notrun; a bad nonce
   assert.deepEqual(await h.trigger(req({ scenario: 0, start: 'abc124' })), { outputKey: 'notrun' });
   assert.deepEqual(await h.trigger(req({ scenario: 0 })), { outputKey: 'notrun' });
 });
+
+test('live evals: the app\'s own checks can fail a run the shared checks pass (#37)', async () => {
+  const replies = [...scenarios[0].recording];
+  const seen = [];
+  const checks = (s) => ({
+    scenario: { ...s, name: `${s.name} (wrapped)` }, // the scenario that runs can be replaced
+    failures: (r) => { seen.push(r.name, typeof r.run.status, Array.isArray(r.calls), Array.isArray(r.recording)); return ['verdict was wrong']; },
+  });
+  const { h, queue, kvs, req } = handlers(async () => replies.shift(), { checks });
+  await h.trigger(req({ scenario: 0, start: 'abc123' }));
+  await h.consumer(queue.jobs.shift());
+  assert.deepEqual(await h.trigger(req({ scenario: 0 })), { outputKey: 'fail' });
+  assert.deepEqual((await kvs.get('evals:status:0')).failures, ['verdict was wrong']);
+  const [name, statusType, hasCalls, hasRecording] = seen;
+  assert.equal(name, `${scenarios[0].name} (wrapped)`);
+  assert.equal(statusType, 'string');
+  assert.ok(hasCalls, 'result.calls');
+  assert.ok(hasRecording, 'result.recording');
+});
+
+test('live evals: checks that find nothing leave a pass', async () => {
+  const replies = [...scenarios[0].recording];
+  const { h, queue, req } = handlers(async () => replies.shift(), { checks: () => ({ failures: () => [] }) });
+  await h.trigger(req({ scenario: 0, start: 'abc123' }));
+  await h.consumer(queue.jobs.shift());
+  assert.deepEqual(await h.trigger(req({ scenario: 0 })), { outputKey: 'pass' });
+});
+
+test('live evals: an app check that throws or returns a non-list fails the run but keeps the recording', async () => {
+  for (const [failures, want] of [[() => { throw new Error('boom'); }, 'app check threw: boom'], [() => 'oops', 'app checks returned string, not a list']]) {
+    const replies = [...scenarios[0].recording];
+    const { h, queue, kvs, req } = handlers(async () => replies.shift(), { checks: () => ({ failures }) });
+    await h.trigger(req({ scenario: 0, start: 'abc123' }));
+    await h.consumer(queue.jobs.shift());
+    const stored = await kvs.get('evals:status:0');
+    assert.equal(stored.state, 'fail');
+    assert.deepEqual(stored.failures, [want]);
+    assert.ok(stored.recording.length > 0);
+  }
+});
+
+test('live evals: a token-limit run stays "notrun" even when app checks also fail', async () => {
+  const limit = new Error('reached its limit of 500000 tokens for model claude-sonnet-5');
+  const { h, queue, req } = handlers(async () => { throw limit; }, { checks: () => ({ failures: () => ['verdict missing'] }) });
+  await h.trigger(req({ scenario: 0, start: 'abc123' }));
+  await h.consumer(queue.jobs.shift());
+  assert.deepEqual(await h.trigger(req({ scenario: 0 })), { outputKey: 'notrun' });
+});

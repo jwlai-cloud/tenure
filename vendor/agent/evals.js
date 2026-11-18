@@ -103,7 +103,11 @@ const PENDING_TIMEOUT_MS = 330_000; // longer than the consumer's 300 s: a pendi
  * does nothing, so a late result can't overwrite a newer run's. Details stay in Forge: logs, and KVS under
  * evals:status:<n>.
  */
-export function liveEvalHandlers({ agentConfig, scenarios, chat, kvs, queue, token = () => process.env.EVAL_TOKEN, now = () => Date.now(), log = (l) => console.log(JSON.stringify(l)) }) {
+// `checks(scenario)` runs the app's own checks (#37). Called before each run, it returns
+// { scenario?, failures(result) }: `scenario` replaces the one to run (e.g. fixtures wrapped to log writes),
+// and `failures(result)` returns extra failure strings, where result is runScenario's output
+// ({ name, failures, run, calls, recording }). They count like the shared checks.
+export function liveEvalHandlers({ agentConfig, scenarios, chat, kvs, queue, checks = () => ({}), token = () => process.env.EVAL_TOKEN, now = () => Date.now(), log = (l) => console.log(JSON.stringify(l)) }) {
   const key = (n) => `evals:status:${n}`;
   const pick = (req) => {
     const t = token();
@@ -139,7 +143,18 @@ export function liveEvalHandlers({ agentConfig, scenarios, chat, kvs, queue, tok
       if (!Number.isInteger(n) || !scenarios[n] || !(await current(n, nonce))) return; // stale or duplicate job
       let result;
       try {
-        const { name, pass, failures, recording, run } = await runScenario(agentConfig, scenarios[n], { chat, capKvs: kvs });
+        const app = checks(scenarios[n]) ?? {};
+        const out = await runScenario(agentConfig, app.scenario ?? scenarios[n], { chat, capKvs: kvs });
+        const { name, recording, run } = out;
+        let extra;
+        try {
+          extra = app.failures?.(out) ?? [];
+          if (!Array.isArray(extra)) extra = [`app checks returned ${typeof extra}, not a list`];
+        } catch (e) {
+          extra = [`app check threw: ${e?.message ?? e}`]; // keep the paid run's recording
+        }
+        const failures = [...out.failures, ...extra];
+        const pass = failures.length === 0;
         const limited = !pass && (isTokenLimit(run.reason) || failures.some(isTokenLimit));
         const { summary, claims, dropped } = run.answer ?? {};
         result = { state: limited ? 'notrun' : pass ? 'pass' : 'fail', name, failures, reason: run.reason, answer: run.answer, usage: run.usage, costUsd: run.costUsd, recording };
