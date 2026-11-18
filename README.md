@@ -91,7 +91,7 @@ forge logs -e development --since 15m
 The Outcome Reviewer has 10 golden scenarios in `evals/scenarios.js`. Tools are replaced by fixtures, so evals never touch a site.
 
 - **Replay** runs in `npm test`, free.
-- **Live** runs each scenario against the real model through the `live-evals` web trigger:
+- **Live** runs each scenario against the real model. The `live-evals` web trigger queues a scenario, a queue consumer (300 s) runs it, and the hub script polls for the result. Each result, with its recording, is kept in Forge storage under `evals:status:<n>`. Tenure's own checks (`verify` in each scenario: the verdict, writes, the approved level) run live too.
 
   ```bash
   forge variables set -e development --encrypt EVAL_TOKEN <random>   # once
