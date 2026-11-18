@@ -12,6 +12,15 @@
 - **Not checked:**
   - A truly empty site, including the create path and whether a fresh Rovo agent is assignable straight away. It needs the second site (#11, needs-user).
 
+## 2026-11-19 — #52: items the reviewer did not read are citable
+
+- **Cause** of the scenario 9 miss, live on 13 and 18 Nov: a claim needs a citation token from a tool result, and an item the agent never read has none. So "I did not read HR-7" could not survive grounding.
+- **Fix:**
+  - `get_work_item` and `get_work_item_comments` now return `notRead`: work item keys from other projects that the text mentions, each with a token (`notread:HR-7`).
+  - The prompt asks for one claim per item there, citing its token.
+- **Test:** scenario 9 now expects that citation. Its replay failed before the fix (`answer does not cite notread:HR-7`) and passes after. There is also a unit test on the real tools.
+- Not checked live (no paid runs this sprint); the next sprint-end eval will show it.
+
 ## 2026-11-18 — Sprint 2 live eval: 9/10
 
 - One run, as approved: runtime d1afb41, the shared queue-and-poll handler with Tenure's own checks (`verify`).
