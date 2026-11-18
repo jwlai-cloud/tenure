@@ -34,6 +34,8 @@ modules:
       description: >-
         Before starting work on a Jira work item, get its mission brief: goal, owners,
         constraints, and past agent failures on this kind of work.
+        In agentBrief, a claim with failed: true only says something could not be read;
+        it is not a finding.
       inputs:
         issueKey:
           title: Work item key

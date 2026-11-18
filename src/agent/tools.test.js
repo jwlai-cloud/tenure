@@ -250,3 +250,13 @@ test('notReadIn lists nothing without a project, and keeps notRead ahead of long
   const item = await makeTools({ jira, route, store: fakeStore() }).getWorkItem.run({ key: 'TNR-1' }, ctx());
   assert.ok(Object.keys(item).indexOf('notRead') < Object.keys(item).indexOf('description'));
 });
+
+test('write tools refuse a wrong target in precheck, before anyone is asked to approve', () => {
+  const tools = makeTools({ jira: null, route, store: fakeStore(probation) });
+  const c = ctx();
+  assert.match(tools.recordOutcomeSignal.precheck({ agentId: 'other', workType: 'migration', workItem: 'TNR-1' }, c), /this run's agent/);
+  assert.match(tools.recordOutcomeSignal.precheck({ agentId: 'bot', workType: 'migration', workItem: 'TNR-2' }, c), /this run's work item/);
+  assert.equal(tools.recordOutcomeSignal.precheck({ agentId: 'bot', workType: 'migration', workItem: 'TNR-1' }, c), undefined);
+  assert.match(tools.proposeLevelChange.precheck({ agentId: 'bot', workType: 'docs' }, c), /this run's work type/);
+  assert.equal(tools.proposeLevelChange.precheck({ agentId: 'bot', workType: 'migration' }, c), undefined);
+});

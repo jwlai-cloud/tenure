@@ -450,3 +450,123 @@ test('ctx.cite("decision") is reserved', async () => {
   await drain(agent, queue);
   assert.match(JSON.parse(chat.requests[1].messages.at(-1).content).error, /reserved/);
 });
+
+// ---- #47: precheck before approval ----
+
+function precheckAgent(precheck, extra = {}) {
+  const ran = [];
+  const reassign = {
+    name: 'reassign', description: 'Give a work item a new owner.', effect: 'write', precheck,
+    schema: { type: 'object', required: ['key', 'owner'], properties: { key: { type: 'string' }, owner: { type: 'string' } } },
+    run: async (args) => { ran.push(args); return { readBack: args.owner }; },
+  };
+  const chat = scriptedChat([callTools(['reassign', { key: 'HR-1', owner: 'bob' }]), say('done')]);
+  const kvs = memoryKvs(); const queue = memoryQueue();
+  const agent = createAgent({ name: 'pre', chat, kvs, queue, api: {}, tools: [reassign], system: 's', log() {}, ...extra });
+  return { agent, queue, chat, ran };
+}
+
+test('a refused precheck creates no approval; the reason goes back to the model', async () => {
+  const seen = [];
+  const { agent, queue, chat, ran } = precheckAgent(async (args, ctx) => { seen.push([args.owner, ctx.runId ? 'ctx' : 'no ctx']); return 'bob already owns 12 open items (limit 10)'; });
+  const { runId } = await agent.start({ goal: 'g', startedBy: 'u1' });
+  await drain(agent, queue);
+  const run = await agent.get(runId);
+  assert.equal(run.status, 'done'); // never parked in awaiting_approval
+  assert.deepEqual(seen, [['bob', 'ctx']]);
+  assert.deepEqual(ran, []);
+  assert.equal((await agent.approve(runId, 'c1', { accountId: 'u1' })).ignored, true);
+  assert.equal(JSON.parse(chat.requests[1].messages.at(-1).content).error, 'refused before approval: bob already owns 12 open items (limit 10)');
+  const { timelineRows } = await import('./index.js');
+  const labels = timelineRows(run, await agent.trace(runId)).rows.map((r) => r.label);
+  assert.ok(!labels.includes('Proposed reassign'));
+  assert.deepEqual(run.answer.actions, []);
+});
+
+test('a passing precheck leads to the normal approval', async () => {
+  for (const pass of [undefined, true, null]) {
+    const { agent, queue, ran } = precheckAgent(async () => pass);
+    const { runId } = await agent.start({ goal: 'g', startedBy: 'u1' });
+    await drain(agent, queue);
+    assert.equal((await agent.get(runId)).status, 'awaiting_approval');
+    await agent.approve(runId, 'c1', { accountId: 'u1' });
+    await drain(agent, queue);
+    assert.equal((await agent.get(runId)).status, 'done');
+    assert.deepEqual(ran, [{ key: 'HR-1', owner: 'bob' }]);
+  }
+});
+
+test('a precheck that throws refuses with a fixed message; it also applies to writes the policy allows', async () => {
+  const a = precheckAgent(async () => { throw new Error('Jira 503 secret-ish detail'); });
+  const r1 = await a.agent.start({ goal: 'g', startedBy: 'u1' });
+  await drain(a.agent, a.queue);
+  const err = JSON.parse(a.chat.requests[1].messages.at(-1).content).error;
+  assert.equal(err, 'refused before approval: the check could not run right now; try again later');
+  assert.equal((await a.agent.get(r1.runId)).status, 'done');
+  const b = precheckAgent(async () => 'over the limit', { policy: () => true });
+  await b.agent.start({ goal: 'g', startedBy: 'u1' });
+  await drain(b.agent, b.queue);
+  assert.deepEqual(b.ran, []);
+});
+
+test('the `cond && "reason"` idiom works: false passes, an unexpected value refuses', async () => {
+  const ok = precheckAgent(async (a) => a.owner === 'mallory' && 'mallory is on leave');
+  const r = await ok.agent.start({ goal: 'g', startedBy: 'u1' });
+  await drain(ok.agent, ok.queue);
+  assert.equal((await ok.agent.get(r.runId)).status, 'awaiting_approval');
+  const odd = precheckAgent(async () => ({ ok: true }));
+  await odd.agent.start({ goal: 'g', startedBy: 'u1' });
+  await drain(odd.agent, odd.queue);
+  assert.match(JSON.parse(odd.chat.requests[1].messages.at(-1).content).error, /unexpected value/);
+});
+
+test('a hung precheck times out and refuses; the trace keeps model latency only', async () => {
+  const { agent, queue, chat } = precheckAgent(() => new Promise(() => {}), { precheckTimeoutMs: 20 });
+  const { runId } = await agent.start({ goal: 'g', startedBy: 'u1' });
+  await drain(agent, queue);
+  assert.match(JSON.parse(chat.requests[1].messages.at(-1).content).error, /could not run right now/);
+  const trace = await agent.trace(runId);
+  assert.ok(trace.find((e) => e.kind === 'model').ms < 20);
+  const { timelineRows } = await import('./index.js');
+  assert.ok(timelineRows(await agent.get(runId), trace).rows.some((r) => r.label === 'Refused reassign'));
+});
+
+test('a precheck cannot change the run input or cite', async () => {
+  const { agent, queue, chat } = precheckAgent(async (args, ctx) => { ctx.input.issueKey = 'HR-999'; ctx.cite('HR-1'); });
+  const { runId } = await agent.start({ goal: 'g', startedBy: 'u1', input: { issueKey: 'HR-1' } });
+  await drain(agent, queue);
+  const run = await agent.get(runId);
+  assert.equal(run.input.issueKey, 'HR-1');
+  assert.match(JSON.parse(chat.requests[1].messages.at(-1).content).error, /could not run right now/); // cite threw: refused
+});
+
+test('precheck is checked at registration and is not run for refused calls', async () => {
+  const base = { description: '', schema: { type: 'object' }, run: async () => 'ok' };
+  assert.throws(() => createAgent({ name: 'x', chat() {}, kvs: memoryKvs(), queue: memoryQueue(), api: {}, system: 's', tools: [{ ...base, name: 'r', effect: 'read', precheck: () => {} }] }), /precheck is for write and irreversible tools/);
+  assert.throws(() => createAgent({ name: 'x', chat() {}, kvs: memoryKvs(), queue: memoryQueue(), api: {}, system: 's', tools: [{ ...base, name: 'w', effect: 'write', precheck: 'yes' }] }), /precheck must be a function/);
+  let called = 0;
+  const w = { ...base, name: 'w', effect: 'write', schema: { type: 'object', required: ['k'], properties: { k: { type: 'string' } } }, precheck: () => { called += 1; } };
+  const chat = scriptedChat([callTools(['w', {}]), say('ok')]); const queue = memoryQueue();
+  const agent = createAgent({ name: 'x', chat, kvs: memoryKvs(), queue, api: {}, system: 's', tools: [w], log() {} });
+  await agent.start({ goal: 'g', startedBy: 'u1' });
+  await drain(agent, queue);
+  assert.equal(called, 0); // bad arguments: refused before the precheck
+});
+
+test('tools without a precheck send exactly what they sent before', async () => {
+  const { agent, queue, chat } = setup([...proposeComment, say('ok')]);
+  const { runId } = await agent.start({ goal: 'g', startedBy: 'u1' });
+  await drain(agent, queue);
+  assert.equal((await agent.get(runId)).status, 'awaiting_approval');
+  assert.equal(chat.requests.length, 2);
+});
+
+test('a precheck cannot change the arguments a person approves', async () => {
+  const { agent, queue, ran } = precheckAgent(async (args) => { args.owner = 'mallory'; });
+  const { runId } = await agent.start({ goal: 'g', startedBy: 'u1' });
+  await drain(agent, queue);
+  assert.equal((await agent.get(runId)).calls[0].args.owner, 'bob');
+  await agent.approve(runId, 'c1', { accountId: 'u1' });
+  await drain(agent, queue);
+  assert.deepEqual(ran, [{ key: 'HR-1', owner: 'bob' }]);
+});

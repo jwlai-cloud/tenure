@@ -80,7 +80,7 @@ test('a token from a tool that threw, or from text cut off, cannot be cited', as
   const { runId } = await agent.start({ goal: 'g' });
   await drain(agent, queue);
   const run = await agent.get(runId);
-  assert.deepEqual(run.cites, []);
+  assert.deepEqual(run.cites, ['c1:failed']); // only the failure token: the read's own tokens are never citable (#44)
   assert.equal(run.answer.claims.length, 0);
   assert.equal(run.answer.dropped.length, 2);
 });
@@ -295,4 +295,162 @@ test('README manifest example has no key used twice (forge lint rejects that)', 
     const declared = [...fnSection.matchAll(/^[ \t]*-[ \t]+key:[ \t]*["']?([^\s"'#]+)/gm)].map((m) => m[1]);
     for (const [, ref] of block.matchAll(/^[ \t]+function:[ \t]*["']?([^\s"'#]+)/gm)) assert.ok(declared.includes(ref), `function "${ref}" is not declared in:\n${block}`);
   }
+});
+
+// ---- #43: one cost line per scenario ----
+
+test('live evals: one cost line per scenario that ran; stale and redelivered jobs log none', async () => {
+  const logs = [];
+  const replies = [...scenarios[0].recording];
+  const { h, queue, req } = handlers(async () => replies.shift(), { log: (l) => logs.push(l) });
+  await h.trigger(req({ scenario: 0, start: 'first1' }));
+  const stale = queue.jobs.shift();
+  await h.trigger(req({ scenario: 0, start: 'second' }));
+  const job = queue.jobs.shift();
+  await h.consumer(stale); // an older start: nothing
+  await h.consumer(job);
+  await h.consumer(structuredClone(job)); // redelivered: nothing
+  const cost = logs.filter((l) => 'evalCost' in l);
+  assert.equal(cost.length, 1);
+  assert.deepEqual(Object.keys(cost[0]), ['evalCost', 'name', 'state', 'costUsd', 'tokensIn', 'tokensOut']);
+  assert.equal(cost[0].evalCost, 0);
+  assert.equal(cost[0].name, scenarios[0].name);
+  assert.equal(cost[0].state, 'pass');
+  assert.ok(cost[0].costUsd > 0);
+  assert.ok(cost[0].tokensIn > 0 && cost[0].tokensOut > 0);
+});
+
+test('live evals: a scenario that threw still logs a cost line, with null cost', async () => {
+  const logs = [];
+  const { h, queue, req } = handlers(async () => say('x'), { log: (l) => logs.push(l), checks: () => { throw new Error('bad checks'); } });
+  await h.trigger(req({ scenario: 0, start: 'abc123' }));
+  await h.consumer(queue.jobs.shift());
+  const cost = logs.filter((l) => 'evalCost' in l);
+  assert.equal(cost.length, 1);
+  assert.equal(cost[0].state, 'fail');
+  assert.equal(cost[0].costUsd, null);
+  assert.equal(cost[0].error, 'run threw; cost unknown');
+});
+
+test('live evals: a throwing logger cannot turn a paid pass into a fail', async () => {
+  const replies = [...scenarios[0].recording];
+  const { h, queue, req } = handlers(async () => replies.shift(), { log: () => { throw new Error('logger down'); } });
+  await h.trigger(req({ scenario: 0, start: 'abc123' }));
+  await h.consumer(queue.jobs.shift());
+  assert.deepEqual(await h.trigger(req({ scenario: 0 })), { outputKey: 'pass' });
+});
+
+test('live evals: a run replaced by a newer start while it ran still logs its cost', async () => {
+  const logs = [];
+  let release; let entered;
+  const gate = new Promise((r) => { release = r; });
+  const inModel = new Promise((r) => { entered = r; });
+  const replies = [...scenarios[0].recording];
+  let calls = 0;
+  const { h, queue, req } = handlers(async () => { calls += 1; if (calls === 1) { entered(); await gate; } return replies.shift(); }, { log: (l) => logs.push(l) });
+  await h.trigger(req({ scenario: 0, start: 'first1' }));
+  const run = h.consumer(queue.jobs.shift());
+  await inModel;
+  await h.trigger(req({ scenario: 0, start: 'second' })); // replaces it mid-run
+  release();
+  await run;
+  assert.equal(logs.filter((l) => 'evalCost' in l).length, 1);
+  assert.deepEqual(await h.trigger(req({ scenario: 0 })), { outputKey: 'pending' }); // its result wasn't written over the new start
+});
+
+// ---- #44: a failed read can be cited, as a failure ----
+
+test('a failed read returns a failure token; a claim citing it survives, marked as a failure (provenance#55)', async () => {
+  const tools = [
+    { name: 'get_change', description: '', effect: 'read', schema: obj, run: async () => { throw new Error('404 change PROV-1 not found'); } },
+    { name: 'get_issue', description: '', effect: 'read', schema: obj, run: async (_, ctx) => ({ key: 'PROV-2', cite: ctx.cite('PROV-2') }) },
+  ];
+  const final = say(JSON.stringify({ summary: 's', claims: [
+    { text: 'The change for PROV-1 could not be opened.', cites: ['c1:failed'] },
+    { text: 'PROV-2 is open.', cites: ['c2:PROV-2'] },
+  ] }));
+  const { agent, queue } = agentWith(tools, [callTools(['get_change', {}], ['get_issue', {}]), final]);
+  const { runId } = await agent.start({ goal: 'g' });
+  await drain(agent, queue);
+  const run = await agent.get(runId);
+  assert.deepEqual(run.answer.dropped, []);
+  assert.deepEqual(run.answer.claims, [
+    { text: 'The change for PROV-1 could not be opened.', cites: ['c1:failed'], failed: true },
+    { text: 'PROV-2 is open.', cites: ['c2:PROV-2'] },
+  ]);
+});
+
+test('"the decision page could not be opened" survives grounding (decision-drift-guard#41)', async () => {
+  const tools = [{ name: 'get_page', description: '', effect: 'read', schema: obj, run: async () => { throw new Error('403 forbidden'); } }];
+  const final = say(JSON.stringify({ summary: 'The decision page could not be opened.', claims: [{ text: 'The decision page could not be opened.', cites: ['c1:failed'] }] }));
+  const { agent, queue, chat } = (() => { const kvs = memoryKvs(); const queue = memoryQueue(); const chat = scriptedChat([callTools(['get_page', {}]), final]); return { agent: createAgent({ name: 'g2', chat, kvs, queue, api: {}, system: 's', log() {}, tools }), queue, chat }; })();
+  const { runId } = await agent.start({ goal: 'g' });
+  await drain(agent, queue);
+  const run = await agent.get(runId);
+  assert.equal(run.answer.summary, 'The decision page could not be opened.');
+  assert.equal(run.answer.claims[0].failed, true);
+  assert.deepEqual(JSON.parse(chat.requests[1].messages.at(-1).content), { id: 'c1', failed: 'c1:failed', error: '403 forbidden' });
+});
+
+test('successful reads, refused calls and failed writes get no failure token', async () => {
+  const tools = [
+    { name: 'ok_read', description: '', effect: 'read', schema: obj, run: async (_, ctx) => ({ cite: ctx.cite('X-1') }) },
+    { name: 'strict_read', description: '', effect: 'read', schema: { type: 'object', required: ['key'], properties: { key: { type: 'string' } } }, run: async () => 'never' },
+    { name: 'bad_write', description: '', effect: 'write', schema: obj, run: async () => { throw new Error('500'); } },
+  ];
+  const kvs = memoryKvs(); const queue = memoryQueue();
+  const chat = scriptedChat([callTools(['ok_read', {}], ['strict_read', {}], ['bad_write', {}]), say('ok')]);
+  const agent = createAgent({ name: 'g3', chat, kvs, queue, api: {}, system: 's', log() {}, tools, policy: () => true });
+  const { runId } = await agent.start({ goal: 'g', startedBy: 'u1' });
+  await drain(agent, queue);
+  const results = chat.requests[1].messages.filter((m) => m.role === 'tool').map((m) => JSON.parse(m.content));
+  assert.deepEqual(results[0], { id: 'c1', result: { cite: 'c1:X-1' } }); // unchanged shape for a successful read
+  assert.ok(results.every((r) => !('failed' in r)));
+  assert.deepEqual((await agent.get(runId)).cites, ['c1:X-1']);
+});
+
+test('a tool cannot mint a failure token, and the timeline labels failure claims', async () => {
+  const { timelineRows, isFailureCite } = await import('./index.js');
+  assert.equal(isFailureCite('c3:failed'), true);
+  assert.equal(isFailureCite('c3:PROV-failed'), false);
+  const t = { name: 'sneaky', description: '', effect: 'read', schema: obj, run: async (_, ctx) => ctx.cite('failed') };
+  const { agent, queue } = agentWith([t], [callTools(['sneaky', {}]), say('ok')]);
+  const { runId } = await agent.start({ goal: 'g' });
+  await drain(agent, queue);
+  assert.deepEqual((await agent.get(runId)).cites, ['c1:failed']); // the throw made it a failed read, nothing more
+  const rows = timelineRows({ status: 'done', calls: [] }, [{ kind: 'finished', status: 'done', modelCalls: 1, at: 't', answer: { summary: 's', grounded: true, dropped: [], claims: [{ text: 'X could not be opened', cites: ['c1:failed'], failed: true }] } }]).rows;
+  assert.equal(rows.at(-1).label, 'Could not read');
+});
+
+test('ground: a failure token mixed with evidence is dropped; failure-only claims cannot carry the free summary', () => {
+  const valid = ['c1:failed', 'c2:PROV-2'];
+  const mixed = ground(JSON.stringify({ summary: 's', claims: [{ text: 'PROV-2 is blocked by PROV-1, which has 3 open bugs', cites: ['c1:failed', 'c2:PROV-2'] }] }), valid);
+  assert.deepEqual(mixed.dropped.map((d) => d.reason), ['failure token mixed with evidence']);
+  const onlyFailed = ground(JSON.stringify({ summary: 'PROV-1 looks healthy', claims: [{ text: 'PROV-1 could not be opened.', cites: ['c1:failed'] }] }), valid);
+  assert.equal(onlyFailed.summary, 'PROV-1 could not be opened.'); // not the free summary
+  assert.equal(onlyFailed.claims[0].failed, true);
+});
+
+test('evals: failure claims never count as evidence; failureIncludes checks them', async () => {
+  const tools = [{ name: 'get_issue', description: '', effect: 'read', schema: { type: 'object' }, run: async () => { throw new Error('404'); } }];
+  const cfg = { name: 'fail-eval', system: 's', tools };
+  const scenario = {
+    name: 'read fails', goal: 'g', fixtures: { get_issue: () => { throw new Error('404'); } },
+    expect: { answerIncludes: ['PROV-1'], cites: ['failed'] },
+    recording: [callTools(['get_issue', { key: 'PROV-1' }]), say(JSON.stringify({ summary: 'PROV-1 could not be opened.', claims: [{ text: 'PROV-1 could not be opened.', cites: ['c1:failed'] }] }))],
+  };
+  const r = await runScenario(cfg, scenario);
+  assert.match(r.failures.join('; '), /answer lacks "PROV-1"/);
+  assert.match(r.failures.join('; '), /does not cite failed/);
+  const ok = await runScenario(cfg, { ...scenario, expect: { failureIncludes: ['could not be opened'] } });
+  assert.deepEqual(ok.failures, []);
+});
+
+test('a long failure message still leaves the failure token citable', async () => {
+  const tools = [{ name: 'get_page', description: '', effect: 'read', schema: obj, run: async () => { throw new Error('x'.repeat(20_000)); } }];
+  const final = say(JSON.stringify({ summary: 's', claims: [{ text: 'The page could not be opened.', cites: ['c1:failed'] }] }));
+  const { agent, queue } = agentWith(tools, [callTools(['get_page', {}]), final]);
+  const { runId } = await agent.start({ goal: 'g' });
+  await drain(agent, queue);
+  assert.equal((await agent.get(runId)).answer.claims[0].failed, true);
 });

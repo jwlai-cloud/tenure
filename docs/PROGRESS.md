@@ -1,5 +1,16 @@
 # Tenure progress
 
+## 2026-11-19 — runtime sync (hub fe4f472)
+
+- `vendor/agent` synced to hub fe4f472 (hub PRs 45, 46 and 48): citable failed reads, cost logged per eval scenario, and precheck on write tools.
+- **Failed reads:** brief claims that only cite a failed read (`failed: true`) now show as "Could not read: …" in the panel. In `get_mission_brief` they have no sources and carry `failed: true` (`claimViews`, tested). Review timelines already handle them in the shared `AgentTimeline`.
+- **Precheck:**
+  - `record_outcome_signal` and `propose_level_change` now refuse a proposal for another agent, work type or work item before a lead is asked to approve it (`targetProblem`, tested).
+  - The same rule stays in `run()`.
+  - The Done gate is a Jira workflow validator, not an agent write tool, so it doesn't apply there.
+- **Eval cost:** the next live eval logs cost per scenario, so no wrapper is needed.
+- **Checked:** `npm test` 75/75, `forge lint` clean, deployed to dev, the Tenure page and TNR-8 panel render.
+
 ## 2026-11-19 — #11 prep: Load demo data on an empty site, judge steps
 
 - **Work type:** demo work items no longer assume a work type named "Task". `pickIssueType` takes Task by name, else the project's first standard type, never an epic or sub-task. This covers other templates and sites in other languages (unit-tested with synthetic work types).

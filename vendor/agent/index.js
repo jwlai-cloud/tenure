@@ -20,6 +20,8 @@ export function defineTools(tools) {
     if (!NAME.test(t?.name ?? '')) throw new Error(`bad tool name: ${t?.name}`);
     if (!EFFECTS.includes(t.effect)) throw new Error(`${t.name}: effect must be one of ${EFFECTS.join(', ')}`);
     if (typeof t.run !== 'function') throw new Error(`${t.name}: run must be a function`);
+    if (t.precheck !== undefined && typeof t.precheck !== 'function') throw new Error(`${t.name}: precheck must be a function`);
+    if (t.precheck && t.effect === 'read') throw new Error(`${t.name}: precheck is for write and irreversible tools`);
     if (byName.has(t.name)) throw new Error(`duplicate tool: ${t.name}`);
     // Real zod 4 schemas only (they carry `_zod`); anything else is compiled as JSON Schema.
     const zod = typeof t.schema?.safeParse === 'function' && typeof t.schema?._zod === 'object';
@@ -160,7 +162,10 @@ export const costUsd = (model, { in: i = 0, out = 0 }) => {
 
 export const ANSWER_RULES = `Tool results carry citation tokens like "c2:PROJ-12". When you have finished, reply with only this JSON:
 {"summary": "one or two sentences", "claims": [{"text": "one fact or finding", "cites": ["c2:PROJ-12"]}]}
-A write that a person approved or rejected returns a decision token (like "c3:decision"); cite it when you mention that outcome. Every claim must cite at least one token from a tool result in this conversation. Claims without a valid token are dropped.`;
+A write that a person approved or rejected returns a decision token (like "c3:decision"); cite it when you mention that outcome. A read that failed returns a failure token (like "c2:failed"); cite it only to say that the read failed, never as evidence of what the item contains. Every claim must cite at least one token from a tool result in this conversation. Claims without a valid token are dropped.`;
+
+// A failed read's token (#44): it proves the agent tried and the read failed, nothing about the item's content.
+export const isFailureCite = (t) => /^c\d+:failed$/.test(t);
 
 const NOT_GROUNDED = 'No finding could be backed by the evidence the agent read.';
 export const ungrounded = (summary) => ({ summary, claims: [], dropped: [], grounded: false });
@@ -190,10 +195,15 @@ export function ground(text, validCites) {
     if (!text) dropped.push({ text: JSON.stringify(c?.text ?? null), reason: 'claim has no text' });
     else if (!cites.length || cites.length !== raw.length) dropped.push({ text, reason: 'no citation' });
     else if (bad.length) dropped.push({ text, reason: `unknown citation ${bad.join(', ')}` });
-    else claims.push({ text, cites });
+    // A failure token proves only that a read failed (#44). Mixed with evidence it could smuggle in content about
+    // the item that wasn't read, so a mixed claim is dropped; a claim citing only failure tokens is kept as one.
+    else if (cites.some(isFailureCite) && !cites.every(isFailureCite)) dropped.push({ text, reason: 'failure token mixed with evidence' });
+    else claims.push({ text, cites, ...(cites.every(isFailureCite) && { failed: true }) });
   }
   const own = typeof obj.summary === 'string' ? obj.summary.trim() : '';
-  const summary = claims.length && !dropped.length && own ? own : claims.map((c) => c.text).join(' ') || NOT_GROUNDED;
+  // The free summary needs at least one claim backed by a real read: failure claims alone can't support it.
+  const backed = claims.some((c) => !c.failed);
+  const summary = backed && !dropped.length && own ? own : claims.map((c) => c.text).join(' ') || NOT_GROUNDED;
   return { summary, claims, dropped, grounded: true };
 }
 
@@ -243,7 +253,8 @@ export function createAgent({
   // Waits between retries of a failed first queue push (#22). Forge's queue returned a bare 400 for tens of
   // seconds after a deploy. 7 s fits a resolver (25 s); a trigger (55 s) can pass [2000, 5000, 15000] to start().
   pushRetryDelaysMs = [2000, 5000],
-  maxSweeps = 3, // a run sweep() has pushed this often without progress fails ("step keeps timing out")
+  maxSweeps = 3,
+  precheckTimeoutMs = 15_000, // a write tool's precheck must answer within this, or the call is refused (#47) // a run sweep() has pushed this often without progress fails ("step keeps timing out")
   now = () => Date.now(),
   log: rawLog = (line) => console.log(JSON.stringify(line)),
 }) {
@@ -320,7 +331,7 @@ export function createAgent({
       },
       // Tokens become citable only once the model has received them (see toolStep).
       cite: (id) => {
-        if (String(id) === 'decision') throw new Error('"decision" is reserved for approval records');
+        if (['decision', 'failed'].includes(String(id))) throw new Error(`"${id}" is reserved by the runtime`);
         const token = `${call.callId}:${id}`;
         (call.cites ??= []).push(token);
         return token;
@@ -378,8 +389,10 @@ export function createAgent({
     const stored = toolCalls.map((tc) => ({ ...tc, function: { ...tc.function, arguments: asJson(tc.function?.arguments) } }));
     msgs.push({ role: 'assistant', content: textOf(msg.content).trim() ? textOf(msg.content) : [], ...(stored.length && { tool_calls: stored }) });
     run.calls = toolCalls.map((tc, i) => (i < MAX_CALLS_PER_TURN ? planCall(run, tc) : { callId: `c${++run.callCount}`, id: tc.id, name: tc.function?.name, state: 'error', error: `at most ${MAX_CALLS_PER_TURN} tool calls per turn` }));
+    const modelMs = now() - t0; // before the prechecks, so the trace shows model latency only
+    await Promise.all(run.calls.map((call) => precheck(run, call)));
     event(run, 'model', {
-      model: run.model, ms: now() - t0, tokensIn: usage.in, tokensOut: usage.out, costUsd: costUsd(run.model, usage),
+      model: run.model, ms: modelMs, tokensIn: usage.in, tokensOut: usage.out, costUsd: costUsd(run.model, usage),
       text: excerpt(textOf(msg.content)), planned: run.calls.map(({ callId, name: tool, args, state }) => ({ callId, tool, args, state })),
     });
     if (toolCalls.length) return;
@@ -399,6 +412,33 @@ export function createAgent({
     if (!chk.ok) return { ...base, args, state: 'error', error: `invalid arguments: ${chk.error}` };
     const call = { ...base, effect: tool.effect, args: chk.value };
     return { ...call, state: tool.effect === 'read' || (tool.effect === 'write' && allowed(call, run)) ? 'allowed' : 'ask' };
+  }
+
+  // A write tool's optional precheck(args, ctx) runs before an approval is created (#47), so a person is never
+  // asked to approve a change the tool's own rule would refuse. Return a non-empty string (the reason) to refuse;
+  // anything else falsy or true goes ahead, so `cond && 'reason'` works. A throw or a timeout also refuses: if
+  // the rule can't be checked, nobody is asked. The refusal goes back to the model as the tool result. run()
+  // must still enforce the rule: things change between the precheck and the write, and sibling calls in one
+  // turn are checked independently. A precheck may run more than once per call (a step retry): keep it read-only.
+  async function precheck(run, call) {
+    const tool = tools.get(call.name);
+    if (!tool?.precheck || !['allowed', 'ask'].includes(call.state)) return;
+    let verdict;
+    try {
+      // Copies: the precheck can't change what gets approved or the run's input.
+      const ctx = { ...ctxFor(run, call), input: JSON.parse(JSON.stringify(run.input ?? {})), cite: () => { throw new Error('precheck cannot cite'); } };
+      verdict = await Promise.race([
+        tool.precheck(JSON.parse(JSON.stringify(call.args)), ctx),
+        new Promise((_, reject) => setTimeout(() => reject(new Error(`timed out after ${precheckTimeoutMs} ms`)), precheckTimeoutMs)),
+      ]);
+    } catch (e) {
+      log({ agent: name, runId: run.id, callId: call.callId, tool: call.name, msg: 'precheck could not run', error: excerpt(e?.message) });
+      verdict = 'the check could not run right now; try again later'; // fail closed, and keep raw errors away from the model
+    }
+    if (verdict === undefined || verdict === null || typeof verdict === 'boolean') return;
+    const reason = typeof verdict === 'string' && verdict.trim() ? verdict.trim() : 'the precheck returned an unexpected value';
+    Object.assign(call, { state: 'error', error: `refused before approval: ${excerpt(reason)}` });
+    log({ agent: name, runId: run.id, callId: call.callId, tool: call.name, msg: 'precheck refused', reason: excerpt(reason) });
   }
 
   function allowed(call, run) {
@@ -436,10 +476,15 @@ export function createAgent({
       // A decided call gets a citable decision, approved or rejected, so the answer can mention it (#24).
       const decision = call.decidedBy && { cite: `${call.callId}:decision`, approved: call.state !== 'rejected', by: call.decidedBy, at: call.decidedAt, ...(call.reason && { reason: call.reason }) };
       if (decision) content = JSON.stringify({ id: call.callId, decision, ...out }); // decision first, so a cut result keeps it
+      // A read that ran and failed gets a citable failure token, so "could not open X" can survive grounding (#44).
+      // Refused calls (bad arguments, unknown tool) didn't try to read anything and get none.
+      const failed = call.effect === 'read' && call.state !== 'error' && out.error ? `${call.callId}:failed` : null;
+      if (failed) content = JSON.stringify({ id: call.callId, failed, ...out });
       content ??= JSON.stringify({ id: call.callId, ...out });
       const sent = clip(content);
       // Citable only if it reached the model and the call didn't fail: it proves the decision, and for an approval, that the write ran.
       if (decision && !out.error && sent.includes(decision.cite) && !run.cites.includes(decision.cite)) run.cites.push(decision.cite);
+      if (failed && sent.includes(failed) && !run.cites.includes(failed)) run.cites.push(failed);
       msgs.push({ role: 'tool', tool_call_id: call.id, name: call.name, content: sent });
       // Only tokens of a successful call that survived the cut can be cited.
       if (!out.error && !out.denied) for (const t of call.cites ?? []) if (sent.includes(t) && !run.cites.includes(t)) run.cites.push(t);
@@ -696,7 +741,7 @@ export function createAgent({
 
 // ---------- timeline ----------
 
-const toneOf = { started: 'default', looked: 'default', proposed: 'moved', approved: 'success', rejected: 'removed', changed: 'success', failed: 'removed', done: 'success', stopped: 'moved', cancelled: 'removed', claim: 'success', dropped: 'moved' };
+const toneOf = { started: 'default', looked: 'default', proposed: 'moved', approved: 'success', rejected: 'removed', changed: 'success', failed: 'removed', done: 'success', stopped: 'moved', cancelled: 'removed', claim: 'success', dropped: 'moved', unread: 'moved' };
 
 /**
  * Rows for the "Agent run" timeline: looked at, proposed, approved by, changed, read back.
@@ -715,7 +760,8 @@ export function timelineRows(run, trace) {
     }
     else if (e.kind === 'tool') {
       if (e.denied) continue;
-      if (!e.ok) row('failed', `Failed ${e.tool}`, e.error, e.at);
+      if (!e.ok && String(e.error).startsWith('refused before approval')) row('stopped', `Refused ${e.tool}`, e.error, e.at);
+      else if (!e.ok) row('failed', `Failed ${e.tool}`, e.error, e.at);
       else if (e.effect === 'read') row('looked', `Looked at ${e.tool}`, JSON.stringify(e.args), e.at);
       else {
         row('changed', `Changed: ${e.tool}`, JSON.stringify(e.args), e.at);
@@ -723,7 +769,7 @@ export function timelineRows(run, trace) {
       }
     } else if (e.kind === 'finished') {
       row(e.status === 'done' ? 'done' : e.status === 'failed' ? 'failed' : e.status, e.status === 'done' ? 'Answered' : `${e.status[0].toUpperCase()}${e.status.slice(1)}`, e.reason ?? e.answer?.summary, e.at);
-      for (const c of e.answer?.claims ?? []) row('claim', 'Found', `${c.text} [${c.cites.join(', ')}]`, e.at);
+      for (const c of e.answer?.claims ?? []) row(c.failed ? 'unread' : 'claim', c.failed ? 'Could not read' : 'Found', `${c.text} [${c.cites.join(', ')}]`, e.at);
       for (const d of e.answer?.dropped ?? []) row('dropped', 'Dropped', `${d.text} (${d.reason})`, e.at);
       // No badge when the model never answered, so there is nothing to ground (#39): stopped by the daily cap or
       // a budget before any call, cancelled before the first step, or the first call failed. modelCalls counts

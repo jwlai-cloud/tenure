@@ -14,7 +14,8 @@ import { memoryKvs, memoryQueue, drain, scriptedChat } from './testing.js';
  *   decisions?: { tool_name: 'approve' | 'reject' }, // default approve
  *   expect: { status? (default 'done'), grounded? (default true), calls?: ['tool', ...] (successful calls,
  *             in order, others may sit between), notCalled?: [...], cites?: ['X-1'] (an item ID, any call),
- *             answerIncludes?: ['text'] (summary and kept claims), maxModelCalls? },
+ *             answerIncludes?: ['text'] (summary and kept claims that aren't failures),
+ *             failureIncludes?: ['text'] (claims about a read that failed), maxModelCalls? },
  *   recording?: [model replies],                   // replay mode
  * }
  * agentConfig = the options the app passes to createAgent (chat, kvs, queue and api are replaced here).
@@ -74,9 +75,13 @@ function check(expect, run, calls) {
     i += 1;
   }
   for (const t of expect.notCalled ?? []) if (calls.includes(t)) failures.push(`${t} must not run`);
-  const cited = (run.answer?.claims ?? []).flatMap((c) => c.cites);
+  // Failure claims ("could not open X") are not evidence: they never satisfy cites or answerIncludes (#44).
+  const evidence = (run.answer?.claims ?? []).filter((c) => !c.failed);
+  const failedText = (run.answer?.claims ?? []).filter((c) => c.failed).map((c) => c.text).join(' ').toLowerCase();
+  for (const s of expect.failureIncludes ?? []) if (!failedText.includes(s.toLowerCase())) failures.push(`no failure claim mentions "${s}"`);
+  const cited = evidence.flatMap((c) => c.cites);
   for (const id of expect.cites ?? []) if (!cited.some((t) => t === id || t.endsWith(`:${id}`))) failures.push(`answer does not cite ${id}`);
-  const text = [run.answer?.summary, ...(run.answer?.claims ?? []).map((c) => c.text)].join(' ').toLowerCase();
+  const text = [evidence.length ? run.answer?.summary : '', ...evidence.map((c) => c.text)].join(' ').toLowerCase();
   for (const s of expect.answerIncludes ?? []) if (!text.includes(s.toLowerCase())) failures.push(`answer lacks "${s}"`);
   if (expect.maxModelCalls && run.modelCalls > expect.maxModelCalls) failures.push(`${run.modelCalls} model calls, max ${expect.maxModelCalls}`);
   return { failures };
@@ -112,7 +117,8 @@ const PENDING_TIMEOUT_MS = 330_000; // longer than the consumer's 300 s: a pendi
 // { scenario?, failures(result) }: `scenario` replaces the one to run (e.g. fixtures wrapped to log writes),
 // and `failures(result)` returns extra failure strings, where result is runScenario's output
 // ({ name, failures, run, calls, recording }). They count like the shared checks.
-export function liveEvalHandlers({ agentConfig, scenarios, chat, kvs, queue, checks = () => ({}), token = () => process.env.EVAL_TOKEN, now = () => Date.now(), log = (l) => console.log(JSON.stringify(l)) }) {
+export function liveEvalHandlers({ agentConfig, scenarios, chat, kvs, queue, checks = () => ({}), token = () => process.env.EVAL_TOKEN, now = () => Date.now(), log: rawLog = (l) => console.log(JSON.stringify(l)) }) {
+  const log = (l) => { try { rawLog(l); } catch {} }; // a broken logger must never turn a paid result into a fail
   const key = (n) => `evals:status:${n}`;
   const pick = (req) => {
     const t = token();
@@ -174,9 +180,14 @@ export function liveEvalHandlers({ agentConfig, scenarios, chat, kvs, queue, che
         result = { state: limited ? 'notrun' : pass ? 'pass' : 'fail', name, failures, reason: run.reason, answer: run.answer, usage: run.usage, costUsd: run.costUsd, recording };
         log({ eval: name, state: result.state, failures, ...(!pass && { reason: run.reason, answer: { summary, claims, dropped } }) });
       } catch (e) {
-        result = { state: isTokenLimit(e?.message) ? 'notrun' : 'fail', failures: [String(e?.message ?? e)] };
+        result = { state: isTokenLimit(e?.message) ? 'notrun' : 'fail', failures: [String(e?.message ?? e)], threw: true };
         log({ eval: n, state: result.state, error: String(e?.message ?? e) });
       }
+      // One cost line per scenario that actually ran (#43), so a live eval's spend is in forge logs. Logged before
+      // the "still current?" check: a run a newer start replaced still spent money. Stale and redelivered jobs
+      // returned before running and log nothing. Same shape the apps' wrappers used.
+      // A run that threw may have spent money its cost can't show: say so rather than look like a free run.
+      log({ evalCost: n, name: result.name ?? scenarios[n].name ?? null, state: result.state, costUsd: result.costUsd ?? null, tokensIn: result.usage?.in ?? null, tokensOut: result.usage?.out ?? null, ...(result.threw && { error: 'run threw; cost unknown' }) });
       if (!(await current(n, nonce))) return; // a newer start replaced this one while it ran
       try {
         await kvs.set(key(n), { ...result, nonce, at: now() });
