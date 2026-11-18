@@ -6,6 +6,8 @@ import { score, effectiveLevel } from '../lib/score.js';
 // Fixed clock for the approved-level check: from 15 Nov 2026 the seeded completions settle (ADR 0010)
 // and would end the override, so a real clock made these tests fail by date.
 const NOW = Date.parse('2026-11-13T12:00:00Z');
+// Two clocks on purpose: score() runs at 1 Dec so the seeded completions count (Probation, 5 samples),
+// while the override check runs at 13 Nov, before they settle. src/store.js uses one real clock.
 
 // In-memory ledger with the same shape as src/store.js.
 function fakeStore(seed = {}) {
