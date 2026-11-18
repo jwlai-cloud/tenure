@@ -1,9 +1,15 @@
 # Tenure progress
 
-## 2026-11-18 — #43: blank UI Kit pages are a Forge deploy issue
+## 2026-11-18 — #43: blank UI Kit pages after a deploy
 
-- Forge CLI 15.1 (`@forge/bundler` 7.3.2) builds each UI Kit resource as a classic script. It only adds an ES module "worker" bundle, the only kind that can contain `import.meta`, when `EXP_FORGE_UI_WORKER_RUNTIME=true`. That isn't set here, and nothing in `src/`, `vendor/` or `@forge/react`/`@forge/bridge` uses `import.meta`.
-- So the failing script isn't Tenure's. Workaround in the README: redeploy, then touch a frontend file and redeploy, then check every page after the production deploy.
+- Reproduced on the dev site. After a deploy with only docs changed, the Tenure global page was stuck on Jira's loading bar. The TNR-8 panel rendered fine.
+- `import.meta` is a red herring:
+  - The same console error shows on TNR-8, which renders.
+  - The deployed `home-ui.js` and `126.js`, and Forge's `global-bridge.js`, don't contain it.
+  - Forge CLI 15.1 only builds an ES module UI bundle when `EXP_FORGE_UI_WORKER_RUNTIME=true`, which isn't set.
+- What fixed it: changing a frontend file (Heading `as` → `size`, which also removes a deprecation warning) and deploying again. The page rendered with the full trust table.
+- Likely cause: a Forge-side problem when a deploy re-uploads a UI bundle that hasn't changed. Not confirmed; there are 3 cases so far. Workaround in the README.
+- Found on the way: two tool tests failed by date (the clock wasn't pinned). Fixed in #48.
 - #22 closed: the tools were done; the PR diff, CI and review reads come from Bitbucket signals (ADR 0011).
 
 ## 2026-11-13 — #5: MCP from Claude Code works

@@ -88,12 +88,10 @@ forge logs -e development --since 15m
 
 ### If a page is blank after a deploy
 
-Sometimes, after `forge deploy`, the Tenure page and issue panel show only a title. The browser console shows `Cannot use 'import.meta' outside a module` and an iframe bridge handshake timeout (#43).
+Sometimes, after `forge deploy`, a Tenure page shows only Jira's title and a grey loading bar that never goes away (#43).
 
-- **Cause:** not Tenure's code. Forge CLI 15 builds UI Kit pages as classic scripts, and Tenure's bundle has no `import.meta`. Forge only builds an ES module bundle when `EXP_FORGE_UI_WORKER_RUNTIME=true` is set, and we don't set it. The failing script comes from the Forge side of the deploy. Both cases so far came with a flaky deploy; one printed `Could not perform some linting actions ... "fetch failed"`.
-- **Fix:**
-  1. Run `forge deploy -e development` again and reload the page.
-  2. If it is still blank, change any file under `src/frontend/` (a comment is enough) and deploy again. A new bundle gets a new upload, which fixed the first case after a plain redeploy didn't.
+- **Fix:** change any file under `src/frontend/` and deploy again. Checked on 18 Nov: the Tenure page stayed blank after a deploy with no frontend change, and rendered after a deploy with one. A plain redeploy fixed it once (12 Nov) and failed once.
+- **Ignore** `Cannot use 'import.meta' outside a module` in the console. It also shows on pages that render fine, and Tenure's bundles don't contain `import.meta`.
 - **Before judging:** after the production deploy, open the Tenure page and one issue panel and check that both render.
 
 ## Evals
