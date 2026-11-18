@@ -82,7 +82,7 @@ const App = () => {
         <Stack space="space.050">
           <Heading as="h4" size="medium">Mission brief</Heading>
           {['queued', 'running'].includes(brief.status) && <Text>{brief.waiting ? WAITING : 'Preparing the brief…'}</Text>}
-          {brief.status === 'done' && brief.summary && <Text>{brief.summary}</Text>}
+          {brief.status === 'done' && brief.summary && <Text>{brief.summaryFailed ? `Could not read: ${brief.summary}` : brief.summary}</Text>}
           {brief.status === 'done' &&
             brief.claims.map((c, i) => (
               <Text key={i}>
@@ -97,7 +97,7 @@ const App = () => {
         <Stack key={v.runId} space="space.100">
           <Heading as="h4" size="medium">Outcome review: {v.event === 'taken_over' ? 'taken over by a person' : 'reopened'}</Heading>
           {v.waiting && <Text>{WAITING}</Text>}
-          {v.answer?.summary && <Text>{v.answer.summary}</Text>}
+          {v.answer?.summary && <Text>{v.summaryFailed ? `Could not read: ${v.answer.summary}` : v.answer.summary}</Text>}
           <AgentTimeline view={v} busy={busy} onApprove={(callId) => decide('approveReview', v.runId, callId)} onReject={(callId) => decide('rejectReview', v.runId, callId)} />
         </Stack>
       ))}

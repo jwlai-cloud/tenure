@@ -34,3 +34,7 @@ export function claimViews(answer) {
   const sourcesOf = (cites) => [...new Set((cites ?? []).map((t) => String(t).split(':').slice(1).join(':')))];
   return (answer?.claims ?? []).map((c) => (c.failed === true ? { text: c.text, sources: [], failed: true } : { text: c.text, sources: sourcesOf(c.cites) }));
 }
+
+// True when every kept claim cites only failed reads: the runtime then builds the summary from those claims,
+// so the summary is a "could not read" note too, not a finding.
+export const failureOnly = (answer) => (answer?.claims ?? []).length > 0 && answer.claims.every((c) => c.failed === true);
