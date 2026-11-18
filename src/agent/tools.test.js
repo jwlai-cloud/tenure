@@ -231,3 +231,22 @@ test('restricted comments and secured issues are left out', async () => {
   const r = await makeTools({ jira: async () => issues, route, store: fakeStore() }).searchRelatedWork.run({ key: 'TNR-1', workType: 'docs' }, ctx());
   assert.deepEqual(r.items.map((x) => x.key), ['TNR-2']);
 });
+
+test('get_work_item and comments list keys from other projects as notRead, each citable (#52)', async () => {
+  const jira = async (_c, path) => (path.includes('/comment')
+    ? { comments: [{ created: 't', author: { displayName: 'Lee' }, body: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Blocked by OPS-12 and TNR-3.' }] }] } }] }
+    : { key: 'TNR-1', fields: { summary: 'Fix HR-7 link', description: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'See HR-7 and TNR-2, also HR-7. Use UTF-8 and SHA-256.' }] }] }, labels: ['docs'] } });
+  const tools = makeTools({ jira, route, store: fakeStore() });
+  const item = await tools.getWorkItem.run({ key: 'TNR-1' }, ctx());
+  assert.deepEqual(item.notRead.map((n) => [n.key, n.cite]), [['HR-7', 'c1:notread:HR-7']]); // once, same project left out
+  const c = await tools.getWorkItemComments.run({ key: 'TNR-1' }, ctx());
+  assert.deepEqual(c.notRead.map((n) => n.key), ['OPS-12']);
+});
+
+test('notReadIn lists nothing without a project, and keeps notRead ahead of long fields', async () => {
+  const { notReadIn } = await import('./tools.js');
+  assert.deepEqual(notReadIn(['HR-7'], { input: {}, cite: (id) => id }), []);
+  const jira = async () => ({ key: 'TNR-1', fields: { summary: 'HR-7', description: null, labels: [] } });
+  const item = await makeTools({ jira, route, store: fakeStore() }).getWorkItem.run({ key: 'TNR-1' }, ctx());
+  assert.ok(Object.keys(item).indexOf('notRead') < Object.keys(item).indexOf('description'));
+});
