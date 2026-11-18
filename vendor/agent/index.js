@@ -333,7 +333,7 @@ export function createAgent({
     Object.assign(run, { status, calls: [] }, fields);
     // What was actually proposed and decided comes from the run record, not from the model (#24).
     if (run.answer) run.answer.actions = run.actions ?? [];
-    event(run, 'finished', { status, reason: run.reason, answer: run.answer });
+    event(run, 'finished', { status, reason: run.reason, answer: run.answer, modelCalls: run.modelCalls });
     log({ agent: name, runId: run.id, status, reason: run.reason, usage: run.usage, costUsd: run.costUsd });
   }
 
@@ -725,7 +725,10 @@ export function timelineRows(run, trace) {
       row(e.status === 'done' ? 'done' : e.status === 'failed' ? 'failed' : e.status, e.status === 'done' ? 'Answered' : `${e.status[0].toUpperCase()}${e.status.slice(1)}`, e.reason ?? e.answer?.summary, e.at);
       for (const c of e.answer?.claims ?? []) row('claim', 'Found', `${c.text} [${c.cites.join(', ')}]`, e.at);
       for (const d of e.answer?.dropped ?? []) row('dropped', 'Dropped', `${d.text} (${d.reason})`, e.at);
-      if (e.answer?.grounded === false) row('dropped', 'Not grounded', 'No citations were checked for this answer.', e.at);
+      // No badge when the model never answered, so there is nothing to ground (#39): stopped by the daily cap or
+      // a budget before any call, cancelled before the first step, or the first call failed. modelCalls counts
+      // successful model responses. Older trace events have no modelCalls and keep the badge.
+      if (e.answer?.grounded === false && e.modelCalls !== 0) row('dropped', 'Not grounded', 'No citations were checked for this answer.', e.at);
     }
   }
   const pending = (run?.calls ?? []).filter((c) => c.state === 'ask').map((c) => ({ callId: c.callId, tool: c.name, effect: c.effect, args: c.args }));

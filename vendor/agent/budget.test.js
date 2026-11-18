@@ -143,3 +143,47 @@ test('tool events keep no raw result, only the read-back', async () => {
   const tool = (await agent.trace(runId)).find((e) => e.kind === 'tool');
   assert.equal('result' in tool, false);
 });
+
+test('a run stopped by the daily cap before any model call shows no "Not grounded" badge (#39)', async () => {
+  let calls = 0;
+  const { agent, queue } = make(async () => { calls += 1; return say('x'); }, { dailyCap: 0 });
+  const { runId } = await agent.start({ goal: 'g', startedBy: 'u1' });
+  await drain(agent, queue);
+  assert.equal(calls, 0);
+  const view = timelineRows(await agent.get(runId), await agent.trace(runId));
+  assert.equal(view.status, 'stopped');
+  assert.deepEqual(view.rows.map((r) => r.label), ['Started', 'Stopped']);
+  assert.match(view.rows[1].text, /daily cap of 0 model calls reached/);
+});
+
+test('a run stopped after the model answered still shows the badge', async () => {
+  const loop = Array.from({ length: 3 }, () => callTools(['get_issue', { key: 'X-1' }]));
+  const { agent, queue } = make(scriptedChat(loop), { budget: { maxSteps: 1 } });
+  const { runId } = await agent.start({ goal: 'g', startedBy: 'u1' });
+  await drain(agent, queue);
+  const view = timelineRows(await agent.get(runId), await agent.trace(runId));
+  assert.equal(view.status, 'stopped');
+  assert.ok(view.rows.map((r) => r.label).includes('Not grounded'));
+});
+
+test('no badge when cancelled before the first step or when the first model call failed', async () => {
+  const a = make(scriptedChat([say('x')]));
+  const r1 = await a.agent.start({ goal: 'g', startedBy: 'u1' });
+  await a.agent.cancel(r1.runId, { accountId: 'u1' });
+  await drain(a.agent, a.queue);
+  const v1 = timelineRows(await a.agent.get(r1.runId), await a.agent.trace(r1.runId));
+  assert.equal(v1.status, 'cancelled');
+  assert.ok(!v1.rows.some((r) => r.label === 'Not grounded'));
+
+  const b = make(async () => { throw new Error('model down'); });
+  const r2 = await b.agent.start({ goal: 'g', startedBy: 'u1' });
+  await drain(b.agent, b.queue);
+  const v2 = timelineRows(await b.agent.get(r2.runId), await b.agent.trace(r2.runId));
+  assert.equal(v2.status, 'failed');
+  assert.ok(!v2.rows.some((r) => r.label === 'Not grounded'));
+});
+
+test('an old finished event without modelCalls keeps the badge', () => {
+  const old = [{ kind: 'finished', status: 'stopped', reason: 'budget', answer: { summary: 'Partial', claims: [], dropped: [], grounded: false }, at: 't' }];
+  assert.ok(timelineRows({ status: 'stopped', calls: [] }, old).rows.some((r) => r.label === 'Not grounded'));
+});

@@ -251,3 +251,48 @@ test('live evals: a token-limit run stays "notrun" even when app checks also fai
   await h.consumer(queue.jobs.shift());
   assert.deepEqual(await h.trigger(req({ scenario: 0 })), { outputKey: 'notrun' });
 });
+
+// ---- #40: hardening before the sprint-end evals ----
+import { readFileSync } from 'node:fs';
+
+test('live evals: a redelivered job while the first run is still going spends nothing', async () => {
+  let modelCalls = 0;
+  let release;
+  let entered;
+  const gate = new Promise((r) => { release = r; });
+  const inModel = new Promise((r) => { entered = r; });
+  const replies = [...scenarios[0].recording];
+  const { h, queue, req } = handlers(async () => { modelCalls += 1; if (modelCalls === 1) { entered(); await gate; } return replies.shift(); });
+  await h.trigger(req({ scenario: 0, start: 'abc123' }));
+  const job = queue.jobs.shift();
+  const first = h.consumer(job); // runs, stuck in the first model call (as if past the 300 s timeout)
+  await inModel; // the first job has claimed the nonce and is inside the model call
+  await h.consumer(structuredClone(job)); // Forge redelivers: the nonce is claimed, no model call
+  assert.equal(modelCalls, 1);
+  release();
+  await first;
+  assert.deepEqual(await h.trigger(req({ scenario: 0 })), { outputKey: 'pass' });
+});
+
+test('live evals: the token check takes any wrong value without throwing', async () => {
+  const { h, req, queue } = handlers(async () => say('x'));
+  for (const tok of ['secre', 'secret ', 'SECRET', '', 'x'.repeat(500)]) assert.deepEqual(await h.trigger(req({ scenario: 0, start: 'abc123' }, tok)), { outputKey: 'end' });
+  assert.deepEqual(await h.trigger({ headers: {}, queryParameters: { scenario: ['0'], start: ['abc123'] } }), { outputKey: 'end' });
+  assert.equal(queue.jobs.length, 0);
+});
+
+test('README manifest example has no key used twice (forge lint rejects that)', () => {
+  const readme = readFileSync(new URL('./README.md', import.meta.url), 'utf8');
+  for (const block of readme.match(/```yaml[\s\S]*?```/g)) {
+    if (!/^\s*modules:/m.test(block)) continue;
+    // Module and function entries ("- key: x"), any indent or quoting; inline output maps ("{ key: ... }") excluded.
+    const keys = [...block.matchAll(/^[ \t]*-[ \t]+key:[ \t]*["']?([^\s"'#]+)/gm)].map((m) => m[1]);
+    assert.ok(keys.length > 0, `no module keys found in:\n${block}`);
+    const dup = keys.filter((k, i) => keys.indexOf(k) !== i);
+    assert.deepEqual(dup, [], `duplicate module keys in:\n${block}`);
+    // Every "function: x" a module names must be declared under function:.
+    const fnSection = block.slice(block.search(/^\s*function:\s*$/m));
+    const declared = [...fnSection.matchAll(/^[ \t]*-[ \t]+key:[ \t]*["']?([^\s"'#]+)/gm)].map((m) => m[1]);
+    for (const [, ref] of block.matchAll(/^[ \t]+function:[ \t]*["']?([^\s"'#]+)/gm)) assert.ok(declared.includes(ref), `function "${ref}" is not declared in:\n${block}`);
+  }
+});

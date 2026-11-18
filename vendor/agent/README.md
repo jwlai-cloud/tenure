@@ -198,13 +198,13 @@ modules:
       function: agent-step
   scheduledTrigger:
     - key: agent-sweep
-      function: agent-sweep
+      function: agent-sweep-run
       interval: fiveMinute
   function:
     - key: agent-step
       handler: index.agentStep
       timeoutSeconds: 300
-    - key: agent-sweep
+    - key: agent-sweep-run
       handler: index.agentSweep
 ```
 
@@ -322,7 +322,7 @@ sides and checks a secret, because evals spend real model calls:
 modules:
   webtrigger:
     - key: live-evals
-      function: live-evals
+      function: live-evals-trigger
       response:
         type: static
         outputs:
@@ -337,7 +337,7 @@ modules:
       queue: live-evals
       function: live-evals-run
   function:
-    - key: live-evals
+    - key: live-evals-trigger # keys must be unique across all modules, or forge lint fails
       handler: index.liveEvals
     - key: live-evals-run
       handler: index.liveEvalsRun
