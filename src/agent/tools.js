@@ -24,13 +24,18 @@ function inScope(key, ctx) {
 // Work item keys outside this run's project that a text mentions (#52). Tools return them as notRead,
 // each with a citation token, so the answer can say "I did not read HR-7" and keep that claim: without
 // a token the runtime drops it, since nothing the agent read is about HR-7.
-// ponytail: anything shaped like a key counts, so "UTF-8" would be listed too. Check keys against the
-// site's projects if that shows up in answers.
+// ponytail: anything shaped like a key counts, minus common non-keys (UTF-8, SHA-256, ...). Check keys
+// against the site's projects if others show up in answers.
 const KEY_IN_TEXT = /\b[A-Z][A-Z0-9_]+-\d+\b/g;
+const NOT_KEYS = new Set(['UTF', 'SHA', 'ISO', 'RFC', 'CVE', 'COVID', 'MD', 'TLS', 'SSL', 'HTTP', 'IPV', 'ES', 'X', 'AES', 'RSA', 'WCAG', 'PCI', 'Q']);
 export function notReadIn(texts, ctx) {
   const project = String(ctx.input?.issueKey ?? ctx.input?.projectKey ?? '').split('-')[0];
-  const keys = [...new Set(texts.flatMap((t) => String(t ?? '').match(KEY_IN_TEXT) ?? []))].filter((k) => k.split('-')[0] !== project);
-  return keys.slice(0, 10).map((key) => ({ key, reason: 'outside this project, not read', cite: ctx.cite(`notread:${key}`) }));
+  if (!project) return []; // without a project every key would look foreign
+  const keys = [...new Set(texts.flatMap((t) => String(t ?? '').match(KEY_IN_TEXT) ?? []))].filter((k) => {
+    const prefix = k.split('-')[0];
+    return prefix !== project && !NOT_KEYS.has(prefix.replace(/\d+$/, ''));
+  });
+  return keys.slice(0, 20).map((key) => ({ key, reason: 'outside this project, not read', cite: ctx.cite(`notread:${key}`) }));
 }
 
 // Writes may only touch the agent, work type and work item the run is about. A model steered by
@@ -82,6 +87,7 @@ export function makeTools({ jira, route, store }) {
       const description = trim(adfText(f.description), full ? 30_000 : 3000);
       return {
         cite: ctx.cite(i.key),
+        notRead: notReadIn([f.summary, description], ctx), // before the long fields: the runtime clips results
         key: i.key,
         summary: f.summary ?? '',
         description,
@@ -91,7 +97,6 @@ export function makeTools({ jira, route, store }) {
         statusCategory: f.status?.statusCategory?.key ?? null,
         assignee: f.assignee ? { accountId: f.assignee.accountId, name: f.assignee.displayName, accountType: f.assignee.accountType, appType: await appTypeOf(ctx, i.key, f.assignee) } : null,
         reporter: f.reporter ? { accountId: f.reporter.accountId, name: f.reporter.displayName } : null,
-        notRead: notReadIn([f.summary, description], ctx),
       };
     },
   };
@@ -132,7 +137,7 @@ export function makeTools({ jira, route, store }) {
         byApp: c.author?.accountType === 'app', // Tenure's own comments and other bots
         text: trim(adfText(c.body).trim(), 800),
       }));
-      return { cite: ctx.cite(key), key, comments, notRead: notReadIn(comments.map((c) => c.text), ctx) };
+      return { cite: ctx.cite(key), key, notRead: notReadIn(comments.map((c) => c.text), ctx), comments }; // notRead first: results are clipped
     },
   };
 
