@@ -1,5 +1,16 @@
 # Tenure progress
 
+## 2026-11-18 — Sprint 2 live eval: 9/10
+
+- One run, as approved: runtime d1afb41, the shared queue-and-poll handler with Tenure's own checks (`verify`).
+- **9 passed, 1 failed, 0 not run.** Pacing worked: no token-limit hits (scenario 10 couldn't run on 13 Nov).
+- **Failure, scenario 9 (another project's item):** the right verdict and signal, and HR-7 wasn't read. But the answer doesn't say it skipped HR-7. Same as 13 Nov. Issue #52.
+- **Cost: not measured.** The shared handler keeps `costUsd` only in KVS (`evals:status:<n>`), which the CLI can't read, and doesn't log it. Past runs cost $0.05–0.08 a scenario, so this one was likely $0.50–0.80.
+- **Before the run:**
+  - Deployed main, and the Tenure page and TNR-8 panel render.
+  - `forge logs` were clean across two sweep cycles.
+  - `EVAL_TOKEN` was set to a new value: the old one wasn't kept anywhere readable.
+
 ## 2026-11-18 — runtime sync (hub 74806f4)
 
 - `vendor/agent` synced to hub 74806f4: queue-push backoff, `sweep()`, live evals that queue and poll, and the app-checks hook (hub #37, written from this sync).
