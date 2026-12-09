@@ -124,11 +124,11 @@ export function isReopen({ fromCategory, toCategory, doneAt, now }) {
 // ponytail: "any newer signal clears it" is the simplest expiry. Add a hold period if leads ask.
 export function effectiveLevel(computed, override, signals = [], now = Date.now()) {
   if (!override || !LEVELS.includes(override.level)) return { ...computed, computedLevel: computed.level };
-  // Only outcomes observed in Jira end an approved level. A signal an agent wrote does not:
-  // otherwise an agent could clear a lead's decision on its own. A completion ends it only once it
+  // Only outcomes observed in Jira, or agent-written ones a person approved, end an approved level. An
+  // unapproved agent signal does not: otherwise an agent could clear a lead's decision on its own (S4). A completion ends it only once it
   // counts, i.e. from 14 days after it (ADR 0010).
   const effectiveAt = (x) => (x.type === 'completed' ? (completionState(x, signals, now) === 'counted' ? new Date(Date.parse(x.at) + SETTLE_MS).toISOString() : null) : String(x.at));
-  const newer = signals.some((x) => x.source !== 'agent' && effectiveAt(x) !== null && effectiveAt(x) > String(override.at));
+  const newer = signals.some((x) => (x.source !== 'agent' || x.approvedBy) && effectiveAt(x) !== null && effectiveAt(x) > String(override.at));
   if (newer) return { ...computed, computedLevel: computed.level };
   return { ...computed, level: override.level, computedLevel: computed.level, approvedBy: override.by ?? null };
 }
