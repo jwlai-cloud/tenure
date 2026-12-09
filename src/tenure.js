@@ -4,6 +4,7 @@
 import { asApp, route, jira, getIssue, getUser, addComment } from './atlassian.js';
 import { addSignal, record, allRecords, getDoneAt, setDoneAt, setRun, getRun, getMeta, setMeta } from './store.js';
 import { workTypeOf, decide, blocksDone, summary, isReopen } from './lib/score.js';
+import { pastAssignees, riskyTypes } from './lib/gate.js';
 import { pickAgent, nameId } from './lib/agent.js';
 import { startReview, startBrief } from './agent/index.js';
 
@@ -225,17 +226,55 @@ export async function validate({ issue, transition }) {
       const status = await jira(asApp(), route`/rest/api/3/status/${toId}`);
       if (status?.statusCategory?.key !== 'done') return { result: true };
     }
-    const { workType, agent, rec } = await issueRecord(asApp(), issue.key);
-    if (!agent?.isAgent || !blocksDone(rec.level, workType)) return { result: true };
-    return {
-      result: false,
-      errorMessage: `Tenure: ${agent.name} is on Probation for ${workType} work (${summary(rec, workType)}) Reassign this work item to a person to close it.`,
-    };
+    const { issue: full, workType, agent, rec } = await issueRecord(asApp(), issue.key);
+    if (agent?.isAgent && blocksDone(rec.level, workType)) {
+      return {
+        result: false,
+        errorMessage: `Tenure: ${agent.name} is on Probation for ${workType} work (${summary(rec, workType)}) Reassign this work item to a person to close it.`,
+      };
+    }
+    // Not with a person: check every agent it has been with, for every risky type it has or had, so
+    // unassigning, passing it to another agent, or removing a risky label can't open the gate.
+    const toPerson = full.assignee && full.assignee.accountType === 'atlassian' && !full.assignee.isAgent;
+    if (toPerson) return { result: true };
+    const history = await allChangelog(full.key);
+    if (!history.complete) {
+      return { result: false, errorMessage: 'Tenure: this work item has too long a history to check. Assign it to a person to close it.' };
+    }
+    const ids = [...new Set([full.assignee?.accountId, ...pastAssignees(history.values)].filter(Boolean))];
+    for (const type of riskyTypes(full, history.values)) {
+      for (const id of ids) {
+        const prev = await record(id, type);
+        if (blocksDone(prev.level, type)) {
+          const name = prev.agentName ?? 'an earlier agent';
+          return {
+            result: false,
+            errorMessage: `Tenure: this work item has been with ${name}, who is on Probation for ${type} work (${summary(prev, type)}) Assign it to a person to close it.`,
+          };
+        }
+      }
+    }
+    return { result: true };
   } catch (e) {
     // ponytail: fail open. A broken gate that blocks every Done is worse than one missed block.
     console.error(`validator error, allowing transition: ${e.message}`);
     return { result: true };
   }
+}
+
+// The whole changelog of an issue, up to 10 pages (1000 changes): { values, complete }. The gate blocks
+// when it is incomplete, so padding the history can't open it.
+async function allChangelog(key) {
+  const values = [];
+  for (let startAt = 0, i = 0; i < 10; i++) {
+    const page = await jira(asApp(), route`/rest/api/3/issue/${key}/changelog?maxResults=100&startAt=${startAt}`);
+    const got = page.values ?? [];
+    values.push(...got);
+    startAt += got.length;
+    const done = !got.length || (Number.isFinite(page.total) ? startAt >= page.total : page.isLast !== false);
+    if (done) return { values, complete: true };
+  }
+  return { values, complete: false };
 }
 
 // ---------- MCP tools (rovo:mcp + rovo:agent actions, ADR 0004) ----------

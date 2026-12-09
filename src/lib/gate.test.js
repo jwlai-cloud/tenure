@@ -36,3 +36,34 @@ test('counts Done transitions even when nothing changes', () => {
   assert.equal(addGate({ statuses: input().statuses, workflows: once.workflows }, KEY).doneTransitions, 1);
   assert.equal(addGate({ statuses: [], workflows: input().workflows }, KEY).doneTransitions, 0);
 });
+
+import { lastAssigneeChange } from './gate.js';
+test('lastAssigneeChange: the newest assignee change, from and to account IDs (S1)', () => {
+  const values = [
+    { created: '1', items: [{ fieldId: 'assignee', from: null, to: 'agent-1' }] },
+    { created: '2', items: [{ fieldId: 'status', from: '1', to: '3' }] },
+    { created: '3', items: [{ field: 'assignee', from: 'agent-1', to: null }] },
+  ];
+  assert.deepEqual(lastAssigneeChange(values), { from: 'agent-1', to: null, at: '3' });
+  assert.equal(lastAssigneeChange([{ items: [{ fieldId: 'status' }] }]), null);
+  assert.equal(lastAssigneeChange(), null);
+});
+
+import { pastAssignees } from './gate.js';
+test('pastAssignees: every account ever assigned, so a chain through another agent is still checked (S1)', () => {
+  const values = [
+    { items: [{ fieldId: 'assignee', from: null, to: 'probation-agent' }] },
+    { items: [{ fieldId: 'assignee', from: 'probation-agent', to: 'other-agent' }] },
+    { items: [{ field: 'assignee', from: 'other-agent', to: null }] },
+  ];
+  assert.deepEqual(pastAssignees(values), ['probation-agent', 'other-agent']);
+});
+
+import { riskyTypes } from './gate.js';
+test('riskyTypes: current and past risky labels and components, all of them (S1)', () => {
+  assert.deepEqual(riskyTypes({ labels: ['security', 'migration'] }), ['security', 'migration']);
+  assert.deepEqual(riskyTypes({ labels: ['docs'] }, [{ items: [{ field: 'labels', fromString: 'migration docs', toString: 'docs' }] }]), ['migration']);
+  assert.deepEqual(riskyTypes({ labels: [], components: ['Database'] }), ['database']);
+  assert.deepEqual(riskyTypes({ labels: ['docs'] }, [{ items: [{ field: 'Component', fromString: null, toString: 'Billing' }] }]), []);
+  assert.deepEqual(riskyTypes(), []);
+});
