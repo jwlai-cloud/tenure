@@ -1,6 +1,6 @@
 // The mission brief agent (issue #23): before an AI agent starts on a work item, gather what it
 // should know, by searching, with citations. Read-only. Served through get_mission_brief.
-import { capFrom } from '../lib/fallback.js';
+import { dailyCap } from '../lib/fallback.js';
 
 export const BRIEF_TOOLS = ['get_work_item', 'get_work_item_comments', 'get_linked_pages', 'search_related_work', 'list_past_failures', 'get_component_owners'];
 
@@ -37,6 +37,6 @@ export const briefConfig = (tools) => ({
   model: 'claude-sonnet-5',
   budget: { maxSteps: 6, maxTokens: 80_000 },
   // The install's model-call counter is shared with reviews. Briefs stop at 25 calls a day, so at
-  // least half of the reviewer's 50 stays for reviews (BRIEF_DAILY_CAP overrides it).
-  dailyCap: capFrom(process.env.BRIEF_DAILY_CAP, 25),
+  // least half of the reviewer's 50 stays for reviews (BRIEF_DAILY_CAP overrides it; TENURE_AI_OFF=true makes it 0).
+  dailyCap: dailyCap(process.env.BRIEF_DAILY_CAP, 25),
 });

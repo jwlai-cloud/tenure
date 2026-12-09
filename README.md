@@ -51,6 +51,7 @@ You need a Jira Cloud site with Rovo and Jira admin rights (for the demo project
 
 - **Rules** decide levels, `check_autonomy` and the Done gate. No model makes those calls.
 - **The Outcome Reviewer** is an agent on our shared Forge agent runtime (Claude Sonnet 5 through Forge LLMs). It reads work items only in the project it is reviewing, plus Tenure's agent records, which span projects. Every write the reviewer makes waits for a person, and each step is kept in an audit trail.
+- **AI off:** the Forge variable `TENURE_AI_OFF=true` sets every model cap to 0 (no code change; see `docs/SUBMISSION.md`). The rules, the record and the gate keep working.
 - **Cost:** a review takes about 30 seconds and costs about $0.03 to $0.09. The install has a daily cap of 50 model calls. Past it, or if a review fails, Tenure records nothing and says so in a comment: a penalty needs a review a person approves. The panel shows the stopped review.
 
 ## Bitbucket pull requests (optional)

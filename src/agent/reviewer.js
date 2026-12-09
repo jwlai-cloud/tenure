@@ -1,4 +1,4 @@
-import { capFrom } from '../lib/fallback.js';
+import { dailyCap } from '../lib/fallback.js';
 
 // The Outcome Reviewer agent (issues #10, #21): config for the shared agent runtime.
 // It investigates one event on an agent's work item and proposes; rules and people decide.
@@ -37,8 +37,8 @@ export const reviewerConfig = (tools, { canApprove } = {}) => ({
   model: 'claude-sonnet-5',
   budget: { maxSteps: 8, maxTokens: 120_000 },
   // Model calls per install per day. REVIEWER_DAILY_CAP (a Forge variable) overrides it, e.g. 0 to check
-  // the cap path on the dev site without spending (#8).
-  dailyCap: capFrom(process.env.REVIEWER_DAILY_CAP),
+  // the cap path on the dev site without spending (#8). TENURE_AI_OFF=true makes it 0.
+  dailyCap: dailyCap(process.env.REVIEWER_DAILY_CAP),
 });
 
 // The goal is all the model sees of the run's input, so it carries the agent's ledger ID.

@@ -7,7 +7,34 @@ Deadline: 22 Dec 2026, 12:00 PT.
 - `forge deploy -e production` built and deployed on 9 Dec 2026 (app version 2.0.0, from `main` at #56). The deploy output said the version is eligible for Runs on Atlassian.
 - Not installed anywhere yet.
 - After this PR merges, deploy production again from `main`. That gives production the `app.rovo` metadata, which `rovo:mcp` needs from 5 Jan 2027, during judging.
-- Production has no Forge variables. `EVAL_TOKEN` is dev only, so the live-eval trigger answers "end" in production.
+- `EVAL_TOKEN` is dev only, so the live-eval trigger answers "end" in production.
+
+## Production model caps and the AI-off switch
+
+Judges share one production install's daily model-call counter, so the defaults (reviews 50, briefs 25) are too low. With the next production deploy, set:
+
+```bash
+forge variables set -e production REVIEWER_DAILY_CAP 300
+forge variables set -e production BRIEF_DAILY_CAP 150
+forge deploy -e production
+```
+
+- Variables apply only after a deploy.
+- Both caps count on one counter per install per day. Briefs stop at 150, and reviews can use the rest up to 300.
+- At about $0.05 per brief and $0.13 per review run (5–8 calls), a full day at the cap costs roughly $5–8 per install.
+- Past a cap, Tenure records nothing and says so in a comment (S5).
+
+**AI off:** to stop all model calls on an install without a code change:
+
+```bash
+forge variables set -e production TENURE_AI_OFF true
+forge deploy -e production
+```
+
+- Every cap becomes 0: reviews, briefs and live evals. Runs stop before any model call.
+- The rules still work: the record, `check_autonomy` and the Done gate.
+- Reopens and take-overs get a comment, "AI reviews are turned off on this site", and nothing is recorded.
+- To turn it back on: `forge variables unset -e production TENURE_AI_OFF`, then deploy.
 
 ## What the user clicks to get the sharing link
 

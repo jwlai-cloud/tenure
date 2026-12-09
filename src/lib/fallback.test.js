@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fallbackFor, capFrom, notRecorded } from './fallback.js';
+import { fallbackFor, capFrom, notRecorded, aiOff, dailyCap } from './fallback.js';
 
 test('a reopen review stopped at the daily cap records nothing and says so (S5)', () => {
   const f = fallbackFor({ status: 'stopped', reason: 'daily cap of 0 model calls reached', input: { event: 'reopened', agentName: 'Bot' } });
@@ -42,4 +42,24 @@ test('cap variable: whole numbers from 0, anything else is the default', () => {
   assert.equal(capFrom('0'), 0);
   assert.equal(capFrom(' 7 '), 7);
   for (const bad of [undefined, '', ' ', '-5', '2.5', 'abc']) assert.equal(capFrom(bad), 50, String(bad));
+});
+
+test('TENURE_AI_OFF: true/1/yes/on turns every cap to 0; anything else leaves the caps alone', async () => {
+  for (const v of ['true', 'TRUE', '1', 'yes', ' on ']) assert.equal(aiOff({ TENURE_AI_OFF: v }), true, v);
+  for (const v of [undefined, '', 'false', '0', 'off', 'nope']) assert.equal(aiOff({ TENURE_AI_OFF: v }), false, String(v));
+  assert.equal(dailyCap('300', 50, { TENURE_AI_OFF: 'true' }), 0);
+  assert.equal(dailyCap('300', 50, {}), 300);
+  assert.equal(dailyCap(undefined, 25, {}), 25);
+  // The configs pick it up from the environment at call time.
+  process.env.TENURE_AI_OFF = 'true';
+  try {
+    const { reviewerConfig } = await import('../agent/reviewer.js');
+    const { briefConfig } = await import('../agent/briefer.js');
+    assert.equal(reviewerConfig([]).dailyCap, 0);
+    assert.equal((typeof briefConfig === 'function' ? briefConfig([]) : briefConfig).dailyCap, 0);
+    const f = fallbackFor({ status: 'stopped', reason: 'daily cap of 0 model calls reached', input: { event: 'reopened' } });
+    assert.match(f.comment, /AI reviews are turned off on this site/);
+  } finally {
+    delete process.env.TENURE_AI_OFF;
+  }
 });
