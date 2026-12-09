@@ -14,7 +14,8 @@ export function fallbackFor(run, verdict = null) {
   // The reviewer or a person already found it was not the agent's doing: don't void the completion either.
   const decidedNot = signalActions.some((a) => a.decision === 'rejected') || (verdict && verdict !== 'agent_fault');
   const voidCompletion = event === 'reopened' && !decidedNot;
-  return { voidCompletion, comment: notRecorded(event, /daily cap/i.test(run.reason ?? '') ? "the reviewer's daily limit was reached" : 'the review could not finish', verdict, voidCompletion) };
+  const why = aiOff() ? 'AI reviews are turned off on this site' : /daily cap/i.test(run.reason ?? '') ? "the reviewer's daily limit was reached" : 'the review could not finish';
+  return { voidCompletion, comment: notRecorded(event, why, verdict, voidCompletion) };
 }
 
 // The comment when a review can't run or finish. Also used when it can't even start.
@@ -31,3 +32,12 @@ export function capFrom(value, fallback = 50) {
   const n = Number(v);
   return v && Number.isInteger(n) && n >= 0 ? n : fallback;
 }
+
+// "AI off" switch: the Forge variable TENURE_AI_OFF sets every model cap to 0 (reviews, briefs, live evals)
+// with no code change. Runs then stop before any model call, and Tenure records nothing. It fails closed:
+// any value except empty, false, 0, no or off turns AI off, so a typo can't leave it on.
+export const aiOff = (env = process.env) => {
+  const v = String(env.TENURE_AI_OFF ?? '').trim();
+  return v !== '' && !/^(false|0|no|off)$/i.test(v);
+};
+export const dailyCap = (value, fallback, env = process.env) => (aiOff(env) ? 0 : capFrom(value, fallback));
