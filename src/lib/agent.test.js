@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pickAgent, nameId, waitingForQueue, needsFallbackCheck, stricter, combineAnswers } from './agent.js';
+import { cachedAppType, freshMiss, pickAgent, nameId, waitingForQueue, needsFallbackCheck, stricter, combineAnswers } from './agent.js';
 
 const person = { accountId: 'p1', name: 'Lee', isAgent: false };
 const bot = { accountId: 'a1', name: 'Bot', isAgent: true };
@@ -70,4 +70,18 @@ test('combineAnswers: a borrowed real agent name is capped; the agent assignee\'
   assert.equal(combineAnswers({ own: null, assignee: denied, lookupFailed: 'could not look up' }).decision, 'denied');
   // Lookup failed, no assignee: require_review with the lookup reason.
   assert.match(combineAnswers({ own: null, assignee: null, lookupFailed: 'could not look up' }).reason, /could not look up/);
+});
+
+test('cachedAppType: only real answers are cached or trusted; a cached "unknown" is looked up again (S8)', () => {
+  assert.equal(cachedAppType('agent'), true);
+  assert.equal(cachedAppType('connect'), true);
+  for (const v of [undefined, null, '', 'unknown', 42]) assert.equal(cachedAppType(v), false, String(v));
+});
+
+test('freshMiss: a miss is remembered for 10 minutes, then looked up again (S8)', () => {
+  const now = 1_000_000_000;
+  assert.equal(freshMiss(`miss@${now - 60_000}`, now), true);
+  assert.equal(freshMiss(`miss@${now - 11 * 60_000}`, now), false);
+  assert.equal(freshMiss('agent', now), false);
+  assert.equal(cachedAppType(`miss@${now}`), false);
 });
