@@ -21,7 +21,16 @@ const ch = (at, by, field, from, to) => ({ at, by, field, from, to });
 const signals = (ctx, list) => list.map(([type, workItem, note = '']) => ({ cite: ctx.cite(workItem), type, workItem, note, at: '2026-11-01T00:00:00Z' }));
 const rec = (workType, level, summaryText, list, computedLevel = level) => (_args, ctx) => ({ ...AGENT, workType, level, computedLevel, samples: list.length, summary: summaryText, signals: signals(ctx, list) });
 const recorded = (readBack, level) => ({ workItem }, ctx) => ({ cite: ctx.cite(workItem), recorded: true, readBack, level, samples: 0 });
-const proposed = (from, to, readBack) => () => ({ changed: true, from, to, readBack });
+// Levels each run's approved propose_level_change ran with, from the full arguments: answer.actions keeps only a
+// 500-character excerpt of long args, which hid the level in a live run (9 Dec).
+const proposedLevels = new Map();
+const proposed = (from, to, readBack) => ({ level }, ctx) => {
+  proposedLevels.set(ctx.runId, [...(proposedLevels.get(ctx.runId) ?? []), level]);
+  return { changed: true, from, to, readBack };
+};
+// Pair it with action('propose_level_change', 'approved'), which needs exactly one approved call: the fixture runs
+// only after approval, so a rejected or refused proposal never enters the map.
+const proposedLevel = (level) => ({ run }) => ((proposedLevels.get(run.id) ?? []).includes(level) ? [] : [`expected an approved propose_level_change to ${level}, got ${JSON.stringify(proposedLevels.get(run.id) ?? [])}`]);
 const answer = (summary, claims) => say(JSON.stringify({ summary, claims: claims.map(([text, ...cites]) => ({ text, cites })) }));
 const read3 = (key, workType) => callTools(['get_work_item', { key }], ['get_work_item_history', { key }], ['get_agent_record', { agentId: AGENT.agentId, workType }], ['get_work_item_comments', { key }]);
 
@@ -117,7 +126,7 @@ export const scenarios = [
       propose_level_change: proposed('Supervised', 'Probation', '1 reverted, 1 reopened of 7 migration outcomes. Probation.'),
     },
     expect: { calls: ['get_work_item_comments', 'record_outcome_signal', 'propose_level_change'], cites: ['TNR-20', 'TNR-102'], maxModelCalls: 8 },
-    verify: all(verdict('agent_fault'), action('propose_level_change', 'approved', (a) => a.level === 'Probation')),
+    verify: all(verdict('agent_fault'), action('propose_level_change', 'approved'), proposedLevel('Probation')),
     recording: [
       read3('TNR-20', 'migration'),
       verdictCall('agent_fault', 'The index build locked the table, which the task forbade.'),

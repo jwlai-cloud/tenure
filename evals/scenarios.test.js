@@ -73,3 +73,19 @@ test('a write for another work item is refused by its real precheck before any a
   // Refused for the right reason, not because the precheck threw (that fails closed too).
   assert.ok(toolResults.some((c) => c.includes("refused before approval: workItem must be this run's work item (TNR-41).")), toolResults.join('\n'));
 });
+
+test('scenario 3 passes when the level proposal has a long reason (actions keep a 500-character excerpt of args)', async () => {
+  const s = scenarios.find((x) => x.name.startsWith('3.'));
+  const longReason = `Same mistake twice: ${'TNR-102 locked the orders table and TNR-20 locked it again. '.repeat(10)}`;
+  const recording = s.recording.map((reply) => {
+    const calls = reply.choices?.[0]?.message?.tool_calls;
+    const call = calls?.find((c) => c.function?.name === 'propose_level_change');
+    if (!call) return reply;
+    const args = { ...JSON.parse(call.function.arguments), reason: longReason.slice(0, 590) };
+    return structuredClone({ ...reply, choices: [{ ...reply.choices[0], message: { ...reply.choices[0].message, tool_calls: calls.map((c) => (c === call ? { ...c, function: { ...c.function, arguments: JSON.stringify(args) } } : c)) } }] });
+  });
+  const out = await runEvals(config, [{ ...s, recording }]);
+  const r = out.results[0];
+  assert.equal(typeof r.run.answer.actions.find((a) => a.tool === 'propose_level_change').args, 'string'); // the live case
+  assert.deepEqual([...r.failures, ...(s.verify?.(r) ?? [])], []);
+});
