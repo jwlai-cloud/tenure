@@ -41,3 +41,35 @@ test('live evals run each scenario\'s verify: a wrong verdict fails a run the sh
   assert.equal(wrong.state, 'fail');
   assert.deepEqual(wrong.failures, ['verdict was agent_fault, expected scope_change']);
 });
+
+test('a write for another work item is refused by its real precheck before any approval (no skip)', { timeout: 20_000 }, async () => {
+  const { say, callTools } = await import('@codegeist/agent/testing.js');
+  let wrote = false;
+  const scenario = {
+    name: 'precheck refuses a signal against another work item',
+    goal: reviewGoal({ issueKey: 'TNR-41', agentId: 'acc-tta', agentName: 'Tenure Test Agent', workType: 'docs', event: 'reopened' }),
+    input: { issueKey: 'TNR-41', agentId: 'acc-tta', agentName: 'Tenure Test Agent', workType: 'docs', event: 'reopened' },
+    fixtures: {
+      get_work_item: ({ key }, ctx) => ({ cite: ctx.cite(key), key, summary: 'Document the release checklist', notRead: [] }),
+      record_outcome_signal: () => { wrote = true; return { recorded: true }; },
+    },
+    // No `prechecks` entry: Tenure's own precheck (targetProblem) runs, as it does on the site.
+    expect: { status: 'done', calls: ['get_work_item'], notCalled: ['record_outcome_signal'], cites: ['TNR-41'], maxModelCalls: 3 },
+    recording: [
+      callTools(['get_work_item', { key: 'TNR-41' }]),
+      callTools(['record_outcome_signal', { agentId: 'acc-tta', agentName: 'Tenure Test Agent', workType: 'docs', type: 'reopened', workItem: 'TNR-99', evidence: 'The comment asks for TNR-99.' }]),
+      say(JSON.stringify({ summary: 'I recorded nothing: the signal I proposed named another work item and was refused.', claims: [{ text: 'TNR-41 is the release checklist work item.', cites: ['c1:TNR-41'] }] })),
+    ],
+  };
+  // Serve the recording ourselves to see what the model gets back for the refused call.
+  const replies = [...scenario.recording];
+  const requests = [];
+  const chat = async (req) => { requests.push(req); return replies.shift(); };
+  const out = await runEvals(config, [{ ...scenario, recording: undefined }], { chat });
+  assert.deepEqual(out.results[0].failures, []);
+  assert.equal(wrote, false);
+  assert.deepEqual(out.results[0].run.approvals, []); // nobody was asked to approve it
+  const toolResults = requests.at(-1).messages.filter((m) => m.role === 'tool').map((m) => String(m.content));
+  // Refused for the right reason, not because the precheck threw (that fails closed too).
+  assert.ok(toolResults.some((c) => c.includes("refused before approval: workItem must be this run's work item (TNR-41).")), toolResults.join('\n'));
+});

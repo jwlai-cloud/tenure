@@ -454,3 +454,57 @@ test('a long failure message still leaves the failure token citable', async () =
   await drain(agent, queue);
   assert.equal((await agent.get(runId)).answer.claims[0].failed, true);
 });
+
+// ---- #49: scenarios supply a write tool's precheck ----
+
+const notify = {
+  name: 'notify_owner', description: 'Notify the decision owner.', effect: 'write',
+  schema: { type: 'object', required: ['owner'], properties: { owner: { type: 'string' } } },
+  precheck: async () => { throw new Error('would call Confluence'); }, // the real one reads the network
+  run: async () => { throw new Error('replaced by fixtures'); },
+};
+const notifyCfg = { name: 'notify-eval', system: 's', tools: [notify] };
+const notifyScenario = (extra) => ({
+  name: 'notify', goal: 'g', fixtures: { notify_owner: ({ owner }) => ({ readBack: `notified ${owner}` }) },
+  recording: [callTools(['notify_owner', { owner: 'ann' }]), say(JSON.stringify({ summary: 'done', claims: [] }))],
+  expect: { grounded: true },
+  ...extra,
+});
+
+test('a fixture precheck that refuses: no approval, the tool never runs', async () => {
+  const r = await runScenario(notifyCfg, notifyScenario({ prechecks: { notify_owner: async ({ owner }) => `${owner} is on leave` }, expect: { notCalled: ['notify_owner'] } }));
+  assert.deepEqual(r.failures, []);
+  assert.deepEqual(r.calls, []);
+  assert.deepEqual(r.run.approvals, []);
+});
+
+test('a fixture precheck that passes: the normal approval and write', async () => {
+  const r = await runScenario(notifyCfg, notifyScenario({ prechecks: { notify_owner: async () => undefined }, expect: { calls: ['notify_owner'] } }));
+  assert.deepEqual(r.failures, []);
+  assert.equal(r.run.approvals.length, 1);
+});
+
+test('fixture prechecks: a reason string refuses, "skip" leaves the precheck out, no entry keeps the real one', async () => {
+  const refused = await runScenario(notifyCfg, notifyScenario({ prechecks: { notify_owner: 'over the limit' } }));
+  assert.deepEqual(refused.calls, []);
+  const skipped = await runScenario(notifyCfg, notifyScenario({ prechecks: { notify_owner: 'skip' }, expect: { calls: ['notify_owner'] } }));
+  assert.deepEqual(skipped.failures, []);
+  const real = await runScenario(notifyCfg, notifyScenario({ expect: { calls: ['notify_owner'] } }));
+  assert.match(real.failures.join('; '), /expected call notify_owner/); // the network-reading precheck fails closed: visible, not silent
+  const pure = { ...notify, precheck: async ({ owner }) => (owner === 'ann' ? undefined : 'not ann') }; // a pure rule
+  const kept = await runScenario({ ...notifyCfg, tools: [pure] }, notifyScenario({ expect: { calls: ['notify_owner'] } }));
+  assert.deepEqual(kept.failures, []); // no entry: the real pure precheck ran and passed
+});
+
+test('fixture prechecks: bad entries throw before any model call', async () => {
+  for (const [prechecks, msg] of [
+    [{ notify_ownr: 'x' }, /prechecks.notify_ownr: no such tool/],
+    [{ notify_owner: false }, /use a function, a reason string, or 'skip'/],
+    [{ notify_owner: true }, /use a function/],
+    [{ notify_owner: '' }, /use a function/],
+    [{ notify_owner: { ok: true } }, /use a function/],
+    [['notify_owner'], /must be an object/],
+  ]) await assert.rejects(runScenario(notifyCfg, notifyScenario({ prechecks })), msg);
+  const plain = { ...notify, name: 'plain', precheck: undefined };
+  await assert.rejects(runScenario({ ...notifyCfg, tools: [notify, plain] }, notifyScenario({ prechecks: { plain: 'x' } })), /that tool has no precheck/);
+});
