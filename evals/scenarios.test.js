@@ -61,9 +61,15 @@ test('a write for another work item is refused by its real precheck before any a
       say(JSON.stringify({ summary: 'I recorded nothing: the signal I proposed named another work item and was refused.', claims: [{ text: 'TNR-41 is the release checklist work item.', cites: ['c1:TNR-41'] }] })),
     ],
   };
-  const out = await runEvals(config, [scenario]);
+  // Serve the recording ourselves to see what the model gets back for the refused call.
+  const replies = [...scenario.recording];
+  const requests = [];
+  const chat = async (req) => { requests.push(req); return replies.shift(); };
+  const out = await runEvals(config, [{ ...scenario, recording: undefined }], { chat });
   assert.deepEqual(out.results[0].failures, []);
-  const run = out.results[0].run;
   assert.equal(wrote, false);
-  assert.deepEqual(run.approvals ?? [], []); // nobody was asked to approve it
+  assert.deepEqual(out.results[0].run.approvals, []); // nobody was asked to approve it
+  const toolResults = requests.at(-1).messages.filter((m) => m.role === 'tool').map((m) => String(m.content));
+  // Refused for the right reason, not because the precheck threw (that fails closed too).
+  assert.ok(toolResults.some((c) => c.includes("refused before approval: workItem must be this run's work item (TNR-41).")), toolResults.join('\n'));
 });
