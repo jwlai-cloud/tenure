@@ -1,5 +1,14 @@
 # Tenure progress
 
+## 2026-12-09 — demo golden journey (docs/DEMO.md)
+
+- 8 steps: trust table → record card → `check_autonomy` denied over MCP → Done gate refuses → Trusted docs work finishes → reopen with a comment, Outcome Reviewer cites why → lead approves → docs level Trusted → Supervised.
+- **Checked today on dev, no model calls:**
+  - `check_autonomy` over MCP on TNR-8: denied, Probation.
+  - Moving TNR-8 to Done: "Transition failed — Tenure: Tenure Test Agent is on Probation…".
+  - The trust table and the TNR-8 panel.
+- **Not checked today:** the brief and the reopen review and approval need a model run. On dev, TNR-9's panel shows only its two newest reviews, both stopped by a cap of 0 that I set in an 18 Nov test; they recorded by the plain rule, as designed. One paid rehearsal is needed before recording.
+
 ## 2026-12-09 — production build and sharing steps
 
 - `forge deploy -e production` built (2.0.0), and nothing was installed.
