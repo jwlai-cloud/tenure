@@ -1,5 +1,19 @@
 # Tenure progress
 
+## 2026-12-09 — live eval 9/10 and demo rehearsal ($1.11, approved)
+
+- **Live eval** (runtime 9b0db81): **9 passed, 1 failed, 0 not run, $0.88**, measured from `evalCost` lines.
+  - Scenario 9 (HR-7) passes now (#52 fix).
+  - Scenario 3's failure was the check, not the reviewer: it read the level from the 500-character excerpt of the args. Fixed in #61 with a replay test, no rerun.
+- **Demo rehearsal, steps 2, 5, 6 and 7, $0.22:**
+  - TNR-20 brief: cited.
+  - TNR-24: finished by the Trusted agent, reopened with a comment, reviewed (agent_fault, evidence quotes the comment), approved. Read-back "1 reopened of 7 docs outcomes. Supervised." Card Trusted → Supervised. DEMO.md matches.
+- **Found:**
+  - A same-day live eval uses up the brief and review caps (the first brief stopped at "daily cap of 25"). For the rehearsal I raised both caps to 200 with Forge variables, then removed them and redeployed.
+  - The Tenure panel has to be added once per work item (apps button).
+  - The review timeline shows raw JSON arguments (shared `AgentTimeline`, reported to the hub).
+- `EVAL_TOKEN` on dev was set to a new value again.
+
 ## 2026-12-09 — demo golden journey (docs/DEMO.md)
 
 - 8 steps: trust table → record card → `check_autonomy` denied over MCP → Done gate refuses → Trusted docs work finishes → reopen with a comment, Outcome Reviewer cites why → lead approves → docs level Trusted → Supervised.

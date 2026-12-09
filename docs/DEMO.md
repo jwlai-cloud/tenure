@@ -6,12 +6,14 @@ One story, under 3 minutes of screen time:
 
 Rules decide, AI proposes, people approve.
 
-Checked on the dev site (one-atlas-vzzq, TNR) on 9 Dec 2026 where marked. Steps that need a model run last worked on 12 Nov, before the runtime syncs of #50–#57, so they need one paid rehearsal before recording.
+Checked on the dev site (one-atlas-vzzq, TNR) on 9 Dec 2026, including one paid rehearsal of steps 2, 5, 6 and 7 (TNR-20, TNR-24; $0.22).
 
 ## Before recording (off camera)
 
 - Fresh demo: Apps → Tenure → **Load demo data**. Note the keys it prints: migration `TNR-M`, docs `TNR-D`.
 - MCP turned on for the app (Admin → Apps → Connected apps → Tenure → Expose tools via external MCP endpoint), and Claude Code connected (`.mcp.json`, README "For outside agents").
+- **Don't run live evals on recording day.** They share the install's daily model-call counter: after a full eval, the brief stopped with "daily cap of 25 model calls reached" (9 Dec).
+- Add the **Tenure** panel to `TNR-M` and `TNR-D` once: apps button under the title → **Tenure**. Jira remembers it per work item.
 - Assign `TNR-M` to Tenure Test Agent ahead of time. The Tenure comment, the move to In Progress and the mission brief are then already there. Assigning starts model runs (the brief, and Jira's own agent run), so do it in the paid rehearsal, not on camera.
 
 ## The journey
@@ -19,12 +21,12 @@ Checked on the dev site (one-atlas-vzzq, TNR) on 9 Dec 2026 where marked. Steps 
 | # | Do | On screen | Checked |
 |---|---|---|---|
 | 1 | Open Apps → **Tenure**. | The trust table. **Tenure Test Agent**: migration **Probation** ("2 reverted of 5 migration outcomes"), docs **Trusted** ("6 clean docs outcomes in a row"). Cursor (demo) Trusted on migration, Copilot (demo) Supervised on tests. | Yes, 9 Dec (after Load demo data, word for word) |
-| 2 | Open `TNR-M`. Open the **Tenure** panel. | Record card: Tenure Test Agent, Probation, recent outcomes (two reverts with notes: "Migration locked the orders table for 9 minutes; reverted.", "Dropped a column still read by billing; reverted."). **Mission brief** with cited points. Tenure's comment: Probation, finishing denied, gate on. | Panel and comment yes, 9 Dec (TNR-8). The brief needs the rehearsal run. |
+| 2 | Open `TNR-M`. Open the **Tenure** panel. | Record card: Tenure Test Agent, Probation, recent outcomes (two reverts with notes: "Migration locked the orders table for 9 minutes; reverted.", "Dropped a column still read by billing; reverted."). **Mission brief** with cited points. Tenure's comment: Probation, finishing denied, gate on. | Yes, 9 Dec rehearsal (TNR-20): brief done in about 17 s for $0.05, with cited goal, constraints and both past failures. Its summary repeats every bullet, so show the bullets. |
 | 3 | In Claude Code: "Before you run the migration for `TNR-M`, check your autonomy." | Claude Code calls `check-autonomy`. The answer: **denied**, "On probation for migration work: you may not migrate. Open a draft PR and hand it to a human.", record "2 reverted of 5 migration outcomes. Probation." | Yes, 9 Dec, over MCP on TNR-8 (an app tool call, no model call in Tenure) |
 | 4 | In Jira, move `TNR-M` (still assigned to the agent) to **Done**. | Red **Transition failed**: "Tenure: Tenure Test Agent is on Probation for migration work (2 reverted of 5 migration outcomes. Probation.) Reassign this work item to a person to close it." It stays In Progress. | Yes, 9 Dec, on TNR-8 |
-| 5 | Open `TNR-D` (docs). Assign it to Tenure Test Agent. | It is Trusted for docs, so Tenure lets it finish: the item moves to **Done**. The record card says "1 more finished, waiting out the 14-day check". | Rule path yes (12 Nov). Assigning also starts the brief, a model run. |
-| 6 | Add a comment: "Reopening: the Docker section still says Node 18." Move `TNR-D` back to **In Progress**. | Tenure comments "Tenure is reviewing this reopen of Tenure Test Agent's work." When the run finishes (time it in the rehearsal), click **Refresh** in the panel: the **Outcome review** timeline (Started → looked at the work item, history, comments, record → **Approve record_outcome_signal?** with its evidence). The answer cites `TNR-D` and the reopening comment. | Model run: last worked 12 Nov (TNR-9), before the runtime syncs. Rehearse. |
-| 7 | Click **Approve**. | The timeline adds "Approved by <you>", the change and the read-back, "1 reopened of 7 docs outcomes. Supervised." (the reopened completion no longer counts, ADR 0010). If the reviewer also proposes a level change, approve it; the table shows the computed level either way. The record card's docs level goes **Trusted → Supervised**. | Model run: last worked 12 Nov, before the runtime syncs. Rehearse. |
+| 5 | Open `TNR-D` (docs). Assign it to Tenure Test Agent. | It is Trusted for docs, so Tenure lets it finish: the item moves to **Done**. The record card says "1 more finished, waiting out the 14-day check". | Yes, 9 Dec rehearsal (TNR-24): Done within seconds; comment "Finishing this work item: allowed. Trusted on docs work." |
+| 6 | Add a comment: "Reopening: the Docker section still says Node 18." Move `TNR-D` back to **In Progress**. | Tenure comments "Tenure is reviewing this reopen of Tenure Test Agent's work." When the run finishes (time it in the rehearsal), click **Refresh** in the panel: the **Outcome review** timeline (Started → looked at the work item, history, comments, record → **Approve record_outcome_signal?** with its evidence). The answer cites `TNR-D` and the reopening comment. | Yes, 9 Dec rehearsal (TNR-24): review ready to approve in about 20 s, verdict agent_fault, evidence quotes the comment. The timeline shows raw JSON arguments and the agent's account ID: zoom in on the Approve card. |
+| 7 | Click **Approve**. | The timeline adds "Approved by <you>", the change and the read-back, "1 reopened of 7 docs outcomes. Supervised." (the reopened completion no longer counts, ADR 0010). If the reviewer also proposes a level change, approve it; the table shows the computed level either way. The record card's docs level goes **Trusted → Supervised**. | Yes, 9 Dec rehearsal: read-back "1 reopened of 7 docs outcomes. Supervised.", card Trusted → Supervised, answer with 8 cited findings, no extra level proposal. Review total $0.13. |
 | 8 | Back to Apps → **Tenure**. | The trust table now shows Tenure Test Agent **Supervised** on docs. Closing line: the record changed because a person approved what the AI found, by the rules. | Table yes, 9 Dec. The change follows from step 7. |
 
 ## Voice-over beats
@@ -36,5 +38,4 @@ Checked on the dev site (one-atlas-vzzq, TNR) on 9 Dec 2026 where marked. Steps 
 
 ## To do before recording
 
-- **One paid rehearsal** on dev (about $0.10–0.20): steps 2 (brief), 6 and 7 (review and approval). Needs approval: no paid runs without it.
 - Record from the production install on the second site once the sharing link works (SUBMISSION.md), so the panel header shows no `DEV` badge.
