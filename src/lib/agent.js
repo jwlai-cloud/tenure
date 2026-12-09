@@ -42,3 +42,6 @@ export function combineAnswers({ own, assignee, borrowed, lookupFailed }) {
   }
   return out;
 }
+
+// An appType worth caching or trusting from the cache. 'unknown' was cached by older versions on a miss (S8).
+export const cachedAppType = (v) => typeof v === 'string' && v !== '' && v !== 'unknown';
