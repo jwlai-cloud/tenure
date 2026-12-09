@@ -1,5 +1,13 @@
 # Tenure progress
 
+## 2026-12-10 — S2: check_autonomy can't borrow another agent's record
+
+- `agentAccountId` input removed: a caller could pass `demo:cursor` and get Cursor's Trusted record.
+- If the work item has an AI agent assignee, the stricter of the caller's answer and the assignee's applies.
+- A name that matches a real Jira agent account that isn't the assignee gets at most `require_review`. Name-only agents such as Claude Code keep their own record.
+- If the name lookup fails, the assignee's record still applies.
+- Earlier notes below describe the old `agentAccountId` order; they are historical.
+
 ## 2026-12-09 — live eval 9/10 and demo rehearsal ($1.11 total, approved)
 
 - **Live eval** (runtime 9b0db81): **9 passed, 1 failed, 0 not run, $0.88**, measured from `evalCost` lines.

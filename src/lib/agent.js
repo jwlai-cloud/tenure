@@ -27,3 +27,18 @@ export const waitingForQueue = (run) => run?.status === 'queued' && /^waiting fo
 export const FALLBACK_LOOKBACK_MS = 24 * 3600 * 1000;
 export const needsFallbackCheck = (run, now = Date.now()) =>
   ['failed', 'stopped'].includes(run?.status) && now - Date.parse(run?.createdAt ?? 0) < FALLBACK_LOOKBACK_MS;
+
+// The final check_autonomy answer from its parts (S2). Callers choose their name, so:
+// - own: the named agent's answer, or null if the name could not be looked up;
+// - assignee: the answer for the work item's agent assignee, or null;
+// - borrowed: the name matched a real Jira agent account that is not the assignee, so Tenure can't tell
+//   the caller is that agent. It gets at most require_review, never that agent's "allowed".
+export function combineAnswers({ own, assignee, borrowed, lookupFailed }) {
+  const cap = { decision: 'require_review', reason: borrowed ? `${borrowed} is a Jira agent account and is not assigned to this work item, so Tenure can't confirm the caller is it. Ask a human before this step.` : lookupFailed };
+  let out = own ?? { decision: 'require_review', reason: lookupFailed };
+  if (borrowed && out.decision === 'allowed') out = { ...out, ...cap };
+  if (assignee && assignee !== own && stricter(out, assignee) === assignee && assignee.decision !== out.decision) {
+    out = { ...assignee, reason: `${assignee.reason} (The work item is assigned to ${assignee.agent}, so Tenure applies its record.)` };
+  }
+  return out;
+}

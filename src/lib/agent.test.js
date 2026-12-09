@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pickAgent, nameId, waitingForQueue, needsFallbackCheck, stricter } from './agent.js';
+import { pickAgent, nameId, waitingForQueue, needsFallbackCheck, stricter, combineAnswers } from './agent.js';
 
 const person = { accountId: 'p1', name: 'Lee', isAgent: false };
 const bot = { accountId: 'a1', name: 'Bot', isAgent: true };
@@ -52,4 +52,22 @@ test('needsFallbackCheck: recent failed or stopped runs only', () => {
   assert.equal(needsFallbackCheck({ status: 'done', createdAt: '2026-11-18T08:00:00Z' }, now), false);
   assert.equal(needsFallbackCheck({ status: 'failed', createdAt: '2026-11-16T08:00:00Z' }, now), false); // older than a day
   assert.equal(needsFallbackCheck({ status: 'failed' }, now), false);
+});
+
+test('combineAnswers: a borrowed real agent name is capped; the agent assignee\'s stricter record wins; lookup failure keeps the assignee (S2)', () => {
+  const allowed = { decision: 'allowed', reason: 'ok', agent: 'Cursor' };
+  const denied = { decision: 'denied', reason: 'Probation', agent: 'TTA' };
+  const review = { decision: 'require_review', reason: 'Supervised', agent: 'Claude Code' };
+  // Person assignee, caller names a real Trusted Jira agent: capped at require_review.
+  assert.equal(combineAnswers({ own: allowed, assignee: null, borrowed: 'Cursor' }).decision, 'require_review');
+  // Name-only agent (Claude Code over MCP) with its own record: kept.
+  assert.equal(combineAnswers({ own: review, assignee: null, borrowed: null }), review);
+  // Agent assignee on Probation, caller names a new agent: denied, with the reason.
+  const d = combineAnswers({ own: review, assignee: denied, borrowed: null });
+  assert.equal(d.decision, 'denied');
+  assert.match(d.reason, /assigned to TTA/);
+  // Lookup failed, assignee denied: denied, not require_review.
+  assert.equal(combineAnswers({ own: null, assignee: denied, lookupFailed: 'could not look up' }).decision, 'denied');
+  // Lookup failed, no assignee: require_review with the lookup reason.
+  assert.match(combineAnswers({ own: null, assignee: null, lookupFailed: 'could not look up' }).reason, /could not look up/);
 });

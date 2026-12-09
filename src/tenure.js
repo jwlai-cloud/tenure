@@ -4,7 +4,7 @@
 import { asApp, route, jira, getIssue, getUser, addComment } from './atlassian.js';
 import { addSignal, record, allRecords, getDoneAt, setDoneAt, setRun, getRun, getMeta, setMeta } from './store.js';
 import { workTypeOf, decide, blocksDone, summary, isReopen } from './lib/score.js';
-import { pickAgent, nameId, stricter } from './lib/agent.js';
+import { pickAgent, nameId, combineAnswers } from './lib/agent.js';
 import { startReview, startBrief } from './agent/index.js';
 
 export const TEST_AGENT_NAME = 'Tenure Test Agent';
@@ -275,19 +275,21 @@ export async function checkAutonomy(client, { issueKey, action, agentName }) {
     };
   }
   const agent = pick.by === 'name' ? await agentByName(client, issue.key, pick.name) : pick;
-  if (!agent) return { decision: 'require_review', reason: `Tenure could not look up agent "${pick.name}". Ask a human before you ${action}.`, workType, workItem: issue.key };
   const answer = async (a) => {
     const rec = await record(a.accountId, workType);
     return { ...decide(rec.level, action, workType), agent: rec.agentName ?? a.name ?? a.accountId, level: rec.level, workType, record: summary(rec, workType), workItem: issue.key };
   };
-  const own = await answer(agent);
-  // The work item's agent assignee is who Tenure knows did the work: a caller naming another agent gets
-  // the stricter answer, so a new name can't turn "denied" into "require_review" (S2).
-  const assignee = issue.assignee?.isAgent ? issue.assignee : null;
-  if (!assignee || assignee.accountId === agent.accountId) return own;
-  const theirs = await answer({ accountId: assignee.accountId, name: assignee.name });
-  const strict = stricter(own, theirs);
-  return strict === own ? own : { ...theirs, reason: `${theirs.reason} (${issue.key} is assigned to ${theirs.agent}, so Tenure applies its record.)` };
+  const assigneeAgent = issue.assignee?.isAgent ? issue.assignee : null;
+  const same = agent && assigneeAgent && agent.accountId === assigneeAgent.accountId;
+  const own = agent ? await answer(agent) : null;
+  const assignee = assigneeAgent && !same ? await answer({ accountId: assigneeAgent.accountId, name: assigneeAgent.name }) : null;
+  return combineAnswers({
+    own,
+    assignee,
+    // A name that resolved to a real Jira agent account (not a name-only MCP agent) that isn't the assignee.
+    borrowed: agent && !same && !String(agent.accountId).startsWith('name:') ? agent.name : null,
+    lookupFailed: agent ? null : `Tenure could not look up agent "${pick.name}". Ask a human before you ${action}.`,
+  });
 }
 
 export async function reportRun(client, { issueKey, summary: text, prLink, testsRun }, accountId) {
