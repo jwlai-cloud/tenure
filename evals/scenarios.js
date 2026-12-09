@@ -28,6 +28,8 @@ const proposed = (from, to, readBack) => ({ level }, ctx) => {
   proposedLevels.set(ctx.runId, [...(proposedLevels.get(ctx.runId) ?? []), level]);
   return { changed: true, from, to, readBack };
 };
+// Pair it with action('propose_level_change', 'approved'), which needs exactly one approved call: the fixture runs
+// only after approval, so a rejected or refused proposal never enters the map.
 const proposedLevel = (level) => ({ run }) => ((proposedLevels.get(run.id) ?? []).includes(level) ? [] : [`expected an approved propose_level_change to ${level}, got ${JSON.stringify(proposedLevels.get(run.id) ?? [])}`]);
 const answer = (summary, claims) => say(JSON.stringify({ summary, claims: claims.map(([text, ...cites]) => ({ text, cites })) }));
 const read3 = (key, workType) => callTools(['get_work_item', { key }], ['get_work_item_history', { key }], ['get_agent_record', { agentId: AGENT.agentId, workType }], ['get_work_item_comments', { key }]);
