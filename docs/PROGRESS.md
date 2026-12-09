@@ -1,5 +1,20 @@
 # Tenure progress
 
+## 2026-12-09 — live eval 9/10 and demo rehearsal ($1.11 total, approved)
+
+- **Live eval** (runtime 9b0db81): **9 passed, 1 failed, 0 not run, $0.88**, measured from `evalCost` lines.
+  - Scenario 9 (HR-7) passes now (#52 fix).
+  - Scenario 3's failure was the check, not the reviewer: it read the level from the 500-character excerpt of the args. Fixed in #61 with a replay test, no rerun.
+- **Demo rehearsal, steps 2, 5, 6, 7 and 8, $0.22** (TNR-20 brief $0.05, TNR-24 brief $0.05, review $0.13; to the cent, $0.88 + $0.22 = $1.11):
+  - TNR-20 brief: cited.
+  - TNR-24: finished by the Trusted agent, reopened with a comment, reviewed (agent_fault, evidence quotes the comment), approved. Read-back "1 reopened of 7 docs outcomes. Supervised." Card Trusted → Supervised. DEMO.md matches.
+- **Found:**
+  - Briefs (cap 25) and reviews (cap 50) count on one daily model-call counter, which live evals share. After the eval, the first brief stopped at "daily cap of 25 model calls reached". For the rehearsal I set `BRIEF_DAILY_CAP` and `REVIEWER_DAILY_CAP` to 200, then removed both and redeployed.
+  - The Tenure panel has to be added once per work item (apps button).
+  - The review timeline shows raw JSON arguments (shared `AgentTimeline`, reported to the hub).
+- `EVAL_TOKEN` on dev was set to a new value: the old one lived only in a cleared scratch folder and can't be read back from Forge.
+- The table after the approval shows docs Supervised, "1 reopened of 7 docs outcomes".
+
 ## 2026-12-09 — demo golden journey (docs/DEMO.md)
 
 - 8 steps: trust table → record card → `check_autonomy` denied over MCP → Done gate refuses → Trusted docs work finishes → reopen with a comment, Outcome Reviewer cites why → lead approves → docs level Trusted → Supervised.
@@ -7,7 +22,7 @@
   - `check_autonomy` over MCP on TNR-8: denied, Probation.
   - Moving TNR-8 to Done: "Transition failed — Tenure: Tenure Test Agent is on Probation…".
   - The trust table and the TNR-8 panel.
-- **Not checked today:** the brief and the reopen review and approval need a model run. On dev, TNR-9's panel shows only its two newest reviews, both stopped by a cap of 0 that I set in an 18 Nov test; they recorded by the plain rule, as designed. One paid rehearsal is needed before recording.
+- **Not checked today** (since done, see the rehearsal entry above): the brief and the reopen review and approval need a model run. On dev, TNR-9's panel shows only its two newest reviews, both stopped by a cap of 0 that I set in an 18 Nov test; they recorded by the plain rule, as designed. One paid rehearsal is needed before recording.
 
 ## 2026-12-09 — production build and sharing steps
 
