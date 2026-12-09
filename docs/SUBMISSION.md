@@ -11,7 +11,7 @@ Deadline: 22 Dec 2026, 12:00 PT.
 
 ## Production model caps and the AI-off switch
 
-Judges share one production install's daily model-call counter, so the defaults (reviews 50, briefs 25) are too low. With the next production deploy, set:
+Caps count model calls, not runs. Each install has one model-call counter per day, shared by reviews and briefs. The defaults are too low for judging: reviews may run while the day's total is under 50 calls, and briefs while it's under 25. With the next production deploy, set:
 
 ```bash
 forge variables set -e production REVIEWER_DAILY_CAP 300
@@ -20,8 +20,8 @@ forge deploy -e production
 ```
 
 - Variables apply only after a deploy.
-- Both caps count on one counter per install per day. Briefs stop at 150, and reviews can use the rest up to 300.
-- At about $0.05 per brief and $0.13 per review run (5–8 calls), a full day at the cap costs roughly $5–8 per install.
+- Briefs stop once the day's total reaches 150 model calls, from briefs and reviews together. Reviews can go on until it reaches 300.
+- A brief is about 3 model calls, a review 5–8. Measured on 9 Dec: about $0.05 per brief and $0.13 per review, roughly $0.015–0.02 per call. A full day at 300 calls costs about $5–6 per install.
 - Past a cap, Tenure records nothing and says so in a comment (S5).
 
 **AI off:** to stop all model calls on an install without a code change:

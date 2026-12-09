@@ -33,7 +33,11 @@ export function capFrom(value, fallback = 50) {
   return v && Number.isInteger(n) && n >= 0 ? n : fallback;
 }
 
-// "AI off" switch: the Forge variable TENURE_AI_OFF=true sets every model cap to 0 (reviews, briefs,
-// live evals) with no code change. Runs then stop before any model call, and Tenure records nothing.
-export const aiOff = (env = process.env) => /^(1|true|yes|on)$/i.test(String(env.TENURE_AI_OFF ?? '').trim());
+// "AI off" switch: the Forge variable TENURE_AI_OFF sets every model cap to 0 (reviews, briefs, live evals)
+// with no code change. Runs then stop before any model call, and Tenure records nothing. It fails closed:
+// any value except empty, false, 0, no or off turns AI off, so a typo can't leave it on.
+export const aiOff = (env = process.env) => {
+  const v = String(env.TENURE_AI_OFF ?? '').trim();
+  return v !== '' && !/^(false|0|no|off)$/i.test(v);
+};
 export const dailyCap = (value, fallback, env = process.env) => (aiOff(env) ? 0 : capFrom(value, fallback));

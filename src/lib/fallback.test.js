@@ -44,9 +44,10 @@ test('cap variable: whole numbers from 0, anything else is the default', () => {
   for (const bad of [undefined, '', ' ', '-5', '2.5', 'abc']) assert.equal(capFrom(bad), 50, String(bad));
 });
 
-test('TENURE_AI_OFF: true/1/yes/on turns every cap to 0; anything else leaves the caps alone', async () => {
-  for (const v of ['true', 'TRUE', '1', 'yes', ' on ']) assert.equal(aiOff({ TENURE_AI_OFF: v }), true, v);
-  for (const v of [undefined, '', 'false', '0', 'off', 'nope']) assert.equal(aiOff({ TENURE_AI_OFF: v }), false, String(v));
+test('TENURE_AI_OFF turns every cap to 0, failing closed; empty/false/0/no/off leave the caps alone', async () => {
+  // Fails closed: any value except empty/false/0/no/off turns AI off, so a typo can't leave it on.
+  for (const v of ['true', 'TRUE', '1', 'yes', ' on ', 'y', 'true.', 'enabled']) assert.equal(aiOff({ TENURE_AI_OFF: v }), true, v);
+  for (const v of [undefined, '', '  ', 'false', 'FALSE', '0', 'no', 'off']) assert.equal(aiOff({ TENURE_AI_OFF: v }), false, String(v));
   assert.equal(dailyCap('300', 50, { TENURE_AI_OFF: 'true' }), 0);
   assert.equal(dailyCap('300', 50, {}), 300);
   assert.equal(dailyCap(undefined, 25, {}), 25);
@@ -56,7 +57,7 @@ test('TENURE_AI_OFF: true/1/yes/on turns every cap to 0; anything else leaves th
     const { reviewerConfig } = await import('../agent/reviewer.js');
     const { briefConfig } = await import('../agent/briefer.js');
     assert.equal(reviewerConfig([]).dailyCap, 0);
-    assert.equal((typeof briefConfig === 'function' ? briefConfig([]) : briefConfig).dailyCap, 0);
+    assert.equal(briefConfig([]).dailyCap, 0);
     const f = fallbackFor({ status: 'stopped', reason: 'daily cap of 0 model calls reached', input: { event: 'reopened' } });
     assert.match(f.comment, /AI reviews are turned off on this site/);
   } finally {

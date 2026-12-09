@@ -7,7 +7,7 @@ import { chat } from '@forge/llm';
 import { kvs } from '@forge/kvs';
 import { Queue } from '@forge/events';
 import { liveEvalHandlers } from '@codegeist/agent/evals.js';
-import { aiOff } from './lib/fallback.js';
+import { dailyCap } from './lib/fallback.js';
 import { makeTools } from './agent/tools.js';
 import { reviewerConfig } from './agent/reviewer.js';
 import { scenarios, checks } from '../evals/scenarios.js';
@@ -15,7 +15,7 @@ import { scenarios, checks } from '../evals/scenarios.js';
 // Fixtures replace every tool's run in evals, so the deps are never used.
 // The model-call counter is shared with real reviews. A higher cap lets a full eval run finish,
 // but it can use up the reviewer's daily 50 for the rest of that day. Run evals on the dev site only.
-const agentConfig = { ...reviewerConfig(Object.values(makeTools({ jira: null, route: null, store: null }))), dailyCap: aiOff() ? 0 : 200 };
+const agentConfig = { ...reviewerConfig(Object.values(makeTools({ jira: null, route: null, store: null }))), dailyCap: dailyCap('200', 200) };
 
 const evals = liveEvalHandlers({
   agentConfig,
