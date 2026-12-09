@@ -23,7 +23,7 @@ Tenure stores personal data about Jira and Bitbucket users:
 - Run trace events: 90 days.
 - Bitbucket pull request records: 180 days. Delivery dedupe keys: 30 days.
 
-Uninstalling Tenure removes its Forge storage, following Atlassian's Forge data retention rules.
+After Tenure is uninstalled, Atlassian handles its Forge storage under the Forge data retention rules.
 
 ## Inbound data
 
