@@ -23,7 +23,7 @@ Tenure is a Forge app on Jira. Its tools are available in Rovo, and to outside a
    - `require_review`: do the work as a draft (draft PR, unapplied script) and ask a person to review it. Do not merge or close.
    - `denied`: do not do it. Tell the person why, quoting `reason`, and hand the work back.
 4. **If you need to know why** past work was reopened or taken over, `get_work_item_history` and `get_work_item_comments` read a work item's changes and comments.
-5. **When you finish**, call `report_run` with a one or two sentence summary, the PR link and the tests you ran.
+5. **When you finish**, call `report_run` with a one or two sentence summary, the PR link, the tests you ran and your name as `agentName`. When a person closes the work item, that completion counts toward your record, and a reopen within 14 days is reviewed against it.
 
 ## Why
 

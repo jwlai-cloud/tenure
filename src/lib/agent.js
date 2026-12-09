@@ -50,3 +50,27 @@ export const cachedAppType = (v) => typeof v === 'string' && v !== '' && v !== '
 // per 10 minutes, not one per panel load or Done, and a new agent is still picked up soon after.
 export const MISS_TTL_MS = 10 * 60 * 1000;
 export const freshMiss = (v, now = Date.now()) => typeof v === 'string' && v.startsWith('miss@') && now - Number(v.slice(5)) < MISS_TTL_MS;
+
+// The MCP loop (#11 of the Fable list): who gets the credit when a person moves a work item to Done.
+// The newest run reported in the last 14 days that names an agent; null if none. Name-only ledger IDs, so a
+// report can't credit a real Jira agent account. ponytail: callers choose the name, as with check_autonomy;
+// the hard gate reads the real assignee, so this record is advisory, and penalties still need an approved
+// review (S5).
+export const REPORT_CREDIT_MS = 14 * 24 * 3600 * 1000;
+// Each report credits at most one Done (`credited`), so cycling Done and reopen can't start a review per
+// cycle. Returns the report's index too, so the caller can mark it.
+export function creditFromReports(reported = [], now = Date.now(), testAgentName = 'Tenure Test Agent') {
+  const test = cleanName(testAgentName).toLowerCase();
+  const candidates = reported
+    .map((r, index) => ({ r, index, name: cleanName(r?.agentName) }))
+    .filter(({ r, name }) => name && name.toLowerCase() !== test && !r.credited && now - Date.parse(r.at) <= REPORT_CREDIT_MS)
+    .sort((a, b) => String(b.r.at).localeCompare(String(a.r.at)));
+  const latest = candidates[0];
+  return latest ? { agentId: nameId(latest.name), agentName: latest.name, index: latest.index } : null;
+}
+
+// A caller-chosen agent name, made safe to store, show in comments and put in a prompt: one line of
+// printable characters, whitespace collapsed, Unicode-normalised (NFKC), at most 80 characters.
+export function cleanName(v) {
+  return String(v ?? '').normalize('NFKC').replace(/[\p{C}]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+}
