@@ -334,13 +334,20 @@ export async function checkAutonomy(client, { issueKey, action, agentName }) {
 
 export async function reportRun(client, { issueKey, summary: text, prLink, testsRun }, accountId) {
   const issue = await getIssue(client, issueKey);
+  // The comment is posted as the app, so check the caller may comment here themselves (S3).
+  const perms = await jira(client, route`/rest/api/3/mypermissions?issueKey=${issue.key}&permissions=ADD_COMMENTS`);
+  if (!perms?.permissions?.ADD_COMMENTS?.havePermission) return { error: `You can't comment on ${issue.key}, so Tenure can't record a run there for you.` };
   const run = { summary: String(text ?? '').slice(0, 1000), prLink: prLink ? String(prLink).slice(0, 500) : null, testsRun: testsRun ? String(testsRun).slice(0, 500) : null, reportedBy: accountId ?? null, at: new Date().toISOString() };
   if (!run.summary.trim()) return { error: 'Give a one or two sentence summary of the run.' };
   const prev = (await getRun(issue.key)) ?? {};
   await setRun(issue.key, { ...prev, reported: [...(prev.reported ?? []), run].slice(-10) });
-  const paras = [[{ text: 'Agent run reported to Tenure.' }], [run.summary]];
+  const by = accountId ? (await getUser(asApp(), accountId).catch(() => null))?.name : null;
+  const paras = [[{ text: `Agent run reported to Tenure${by ? ` by ${by}` : ''}.` }], [run.summary]];
   if (run.prLink) paras.push(['PR: ', /^https:\/\//.test(run.prLink) ? { text: run.prLink, href: run.prLink } : run.prLink]);
   if (run.testsRun) paras.push([`Tests: ${run.testsRun}`]);
-  await addComment(client, issue.id, paras);
+  // Posted as the app, not as the signed-in person: this is the agent's claim about its own work, and the
+  // Outcome Reviewer must not read it as a person's comment (S3). Reading the work item above, as the
+  // caller, still checks they can see it.
+  await addComment(asApp(), issue.id, paras);
   return { recorded: true, workItem: issue.key };
 }
