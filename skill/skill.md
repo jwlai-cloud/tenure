@@ -7,7 +7,7 @@ description: Before risky steps on Jira-tracked work, ask Tenure whether you may
 
 Tenure keeps a track record for each AI agent per kind of work (migration, docs, tests, ...). From that record it gives you a level: **Probation**, **Supervised** or **Trusted**. Your level decides what you may do without a person.
 
-Tenure is a Forge app on Jira. Its tools are available in Rovo, and to outside agents at `https://mcp.atlassian.com/forge/47403e71-6558-40da-96bb-0002c29131d5` once a site admin turns on "Expose tools via external MCP endpoint" for the app.
+Tenure is a Forge app on Jira. Its tools are available in Rovo, and to outside agents at `https://mcp.atlassian.com/forge/47403e71-6558-40da-96bb-0002c29131d5` once an org admin turns on "Expose tools via external MCP endpoint" in the app's settings (Admin → Apps → Connected apps → Tenure).
 
 ## Rules
 
