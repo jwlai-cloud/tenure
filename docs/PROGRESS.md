@@ -1,5 +1,11 @@
 # Tenure progress
 
+## 2026-12-09 — production build and sharing steps
+
+- `forge deploy -e production` built (2.0.0), and nothing was installed.
+- The deploy warned that `app.rovo` is required for `rovo:mcp` from 5 Jan 2027. Added `tag: tenure`, a description and 3 keywords. `forge lint` is now clean and dev deploys fine.
+- `docs/SUBMISSION.md`: the console clicks for the sharing link, suggested answers for the privacy questions, and checks before submitting.
+
 ## 2026-11-19 — runtime sync (hub fe4f472)
 
 - `vendor/agent` synced to hub fe4f472 (hub PRs 45, 46 and 48): citable failed reads, cost logged per eval scenario, and precheck on write tools.
