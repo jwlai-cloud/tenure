@@ -3,7 +3,8 @@
 // so it all shares one Forge storage (ADR 0006).
 import { asApp, route, jira, getIssue, getUser, addComment } from './atlassian.js';
 import { addSignal, record, allRecords, getDoneAt, setDoneAt, setRun, getRun, getMeta, setMeta } from './store.js';
-import { workTypeOf, decide, blocksDone, summary, isReopen } from './lib/score.js';
+import { workTypeOf, decide, blocksDone, summary, isReopen, isRisky } from './lib/score.js';
+import { lastAssigneeChange } from './lib/gate.js';
 import { pickAgent, nameId } from './lib/agent.js';
 import { startReview, startBrief } from './agent/index.js';
 
@@ -225,17 +226,40 @@ export async function validate({ issue, transition }) {
       const status = await jira(asApp(), route`/rest/api/3/status/${toId}`);
       if (status?.statusCategory?.key !== 'done') return { result: true };
     }
-    const { workType, agent, rec } = await issueRecord(asApp(), issue.key);
-    if (!agent?.isAgent || !blocksDone(rec.level, workType)) return { result: true };
-    return {
-      result: false,
-      errorMessage: `Tenure: ${agent.name} is on Probation for ${workType} work (${summary(rec, workType)}) Reassign this work item to a person to close it.`,
-    };
+    const { issue: full, workType, agent, rec } = await issueRecord(asApp(), issue.key);
+    if (agent?.isAgent && blocksDone(rec.level, workType)) {
+      return {
+        result: false,
+        errorMessage: `Tenure: ${agent.name} is on Probation for ${workType} work (${summary(rec, workType)}) Reassign this work item to a person to close it.`,
+      };
+    }
+    // Moving the work off a Probation agent to nobody, or to another agent, must not open the gate.
+    const toPerson = full.assignee && full.assignee.accountType === 'atlassian' && !full.assignee.isAgent;
+    if (toPerson || !isRisky(workType)) return { result: true };
+    const handoff = lastAssigneeChange((await lastChangelogPage(full.key)).values);
+    if (handoff?.from && handoff.from !== full.assignee?.accountId) {
+      const prev = await record(handoff.from, workType);
+      if (blocksDone(prev.level, workType)) {
+        const name = prev.agentName ?? 'the previous agent';
+        return {
+          result: false,
+          errorMessage: `Tenure: this ${workType} work was moved off ${name}, who is on Probation (${summary(prev, workType)}) Assign it to a person to close it.`,
+        };
+      }
+    }
+    return { result: true };
   } catch (e) {
     // ponytail: fail open. A broken gate that blocks every Done is worse than one missed block.
     console.error(`validator error, allowing transition: ${e.message}`);
     return { result: true };
   }
+}
+
+// The newest page of an issue's changelog (pages come oldest first).
+async function lastChangelogPage(key) {
+  let page = await jira(asApp(), route`/rest/api/3/issue/${key}/changelog?maxResults=100`);
+  if (page.isLast === false && page.total > 100) page = await jira(asApp(), route`/rest/api/3/issue/${key}/changelog?maxResults=100&startAt=${page.total - 100}`);
+  return page;
 }
 
 // ---------- MCP tools (rovo:mcp + rovo:agent actions, ADR 0004) ----------

@@ -22,10 +22,13 @@ export const KNOWN_TYPES = [...RISKY, 'docs', 'tests', 'bugfix', 'feature', 'ref
 
 const norm = (s) => String(s ?? '').trim().toLowerCase();
 
-// Work type = first known label, else first component, else first label, else "general".
+// Work type = a risky label or component if there is one (labels are editable: adding "docs" to a
+// migration must not make it safe), else the first known label, else first component, else first label,
+// else "general".
 export function workTypeOf({ labels = [], components = [] } = {}) {
   const ls = labels.map(norm).filter(Boolean);
-  return ls.find((l) => KNOWN_TYPES.includes(l)) || norm(components[0]) || ls[0] || 'general';
+  const cs = components.map(norm).filter(Boolean);
+  return [...ls, ...cs].find((t) => RISKY.includes(t)) || ls.find((l) => KNOWN_TYPES.includes(l)) || cs[0] || ls[0] || 'general';
 }
 
 export const isRisky = (workType) => RISKY.includes(norm(workType));

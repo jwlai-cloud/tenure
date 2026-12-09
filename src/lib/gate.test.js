@@ -36,3 +36,15 @@ test('counts Done transitions even when nothing changes', () => {
   assert.equal(addGate({ statuses: input().statuses, workflows: once.workflows }, KEY).doneTransitions, 1);
   assert.equal(addGate({ statuses: [], workflows: input().workflows }, KEY).doneTransitions, 0);
 });
+
+import { lastAssigneeChange } from './gate.js';
+test('lastAssigneeChange: the newest assignee change, from and to account IDs (S1)', () => {
+  const values = [
+    { created: '1', items: [{ fieldId: 'assignee', from: null, to: 'agent-1' }] },
+    { created: '2', items: [{ fieldId: 'status', from: '1', to: '3' }] },
+    { created: '3', items: [{ field: 'assignee', from: 'agent-1', to: null }] },
+  ];
+  assert.deepEqual(lastAssigneeChange(values), { from: 'agent-1', to: null, at: '3' });
+  assert.equal(lastAssigneeChange([{ items: [{ fieldId: 'status' }] }]), null);
+  assert.equal(lastAssigneeChange(), null);
+});

@@ -109,3 +109,10 @@ test('an approved level holds through a completion that does not count yet', () 
   const counted = [{ type: 'completed', issueKey: 'A', at: '2026-11-12T00:00:00Z' }]; // counts from 26 Nov, after the override
   assert.equal(effectiveLevel({ level: 'Probation' }, override, counted, NOW).level, 'Probation');
 });
+
+test('workTypeOf: a risky label or component wins, so adding "docs" cannot make a migration safe (S1)', () => {
+  assert.equal(workTypeOf({ labels: ['docs', 'migration'] }), 'migration');
+  assert.equal(workTypeOf({ labels: ['docs'], components: ['Database'] }), 'database');
+  assert.equal(workTypeOf({ labels: ['docs', 'tests'] }), 'docs');
+  assert.equal(workTypeOf({ labels: [], components: ['Billing'] }), 'billing');
+});

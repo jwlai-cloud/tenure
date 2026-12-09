@@ -29,3 +29,13 @@ export function addGate({ statuses = [], workflows = [] }, gateKey, uuid = rando
   }));
   return { workflows: out, changed, doneTransitions };
 }
+
+// The newest assignee change in a changelog page (oldest first): { from, to } account IDs (null = unassigned).
+// The gate uses it so moving work off a Probation agent to nobody, or to another agent, can't skip the block.
+export function lastAssigneeChange(changelogValues = []) {
+  for (const h of [...changelogValues].reverse()) {
+    const it = [...(h.items ?? [])].reverse().find((i) => (i.fieldId ?? i.field) === 'assignee');
+    if (it) return { from: it.from ?? null, to: it.to ?? null, at: h.created ?? null };
+  }
+  return null;
+}
