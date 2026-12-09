@@ -6,7 +6,7 @@ import { addSignal, record, allRecords, getDoneAt, setDoneAt, setRun, getRun, ge
 import { workTypeOf, decide, blocksDone, summary, isReopen, UNREVIEWED_REOPEN } from './lib/score.js';
 import { notRecorded } from './lib/fallback.js';
 import { pastAssignees, riskyTypes } from './lib/gate.js';
-import { pickAgent, nameId } from './lib/agent.js';
+import { pickAgent, nameId, combineAnswers } from './lib/agent.js';
 import { startReview, startBrief } from './agent/index.js';
 
 export const TEST_AGENT_NAME = 'Tenure Test Agent';
@@ -30,10 +30,10 @@ async function withAppType(client, issue) {
 export const getIssueWithAgent = async (client, idOrKey) => withAppType(client, await getIssue(client, idOrKey));
 
 // -> { issue, workType, agent, rec } where agent/rec are null if no agent is assigned.
-export async function issueRecord(client, idOrKey, agentAccountId) {
+export async function issueRecord(client, idOrKey) {
   const issue = await getIssueWithAgent(client, idOrKey);
   const workType = workTypeOf(issue);
-  const agent = agentAccountId ? { accountId: agentAccountId, name: agentAccountId } : issue.assignee;
+  const agent = issue.assignee;
   const rec = agent ? await record(agent.accountId, workType) : null;
   if (rec && !rec.agentName) rec.agentName = agent.name;
   return { issue, workType, agent, rec };
@@ -298,10 +298,10 @@ async function agentByName(client, issueKey, name) {
   return { accountId: nameId(name), name };
 }
 
-export async function checkAutonomy(client, { issueKey, action, agentAccountId, agentName }) {
+export async function checkAutonomy(client, { issueKey, action, agentName }) {
   const issue = await getIssueWithAgent(client, issueKey);
   const workType = workTypeOf(issue);
-  const pick = pickAgent({ agentAccountId, agentName, assignee: issue.assignee });
+  const pick = pickAgent({ agentName, assignee: issue.assignee });
   if (!pick) {
     return {
       decision: 'require_review',
@@ -311,11 +311,21 @@ export async function checkAutonomy(client, { issueKey, action, agentAccountId, 
     };
   }
   const agent = pick.by === 'name' ? await agentByName(client, issue.key, pick.name) : pick;
-  if (!agent) return { decision: 'require_review', reason: `Tenure could not look up agent "${pick.name}". Ask a human before you ${action}.`, workType, workItem: issue.key };
-  const rec = await record(agent.accountId, workType);
-  const name = rec.agentName ?? agent.name ?? agent.accountId;
-  const d = decide(rec.level, action, workType);
-  return { ...d, agent: name, level: rec.level, workType, record: summary(rec, workType), workItem: issue.key };
+  const answer = async (a) => {
+    const rec = await record(a.accountId, workType);
+    return { ...decide(rec.level, action, workType), agent: rec.agentName ?? a.name ?? a.accountId, level: rec.level, workType, record: summary(rec, workType), workItem: issue.key };
+  };
+  const assigneeAgent = issue.assignee?.isAgent ? issue.assignee : null;
+  const same = agent && assigneeAgent && agent.accountId === assigneeAgent.accountId;
+  const own = agent ? await answer(agent) : null;
+  const assignee = assigneeAgent && !same ? await answer({ accountId: assigneeAgent.accountId, name: assigneeAgent.name }) : null;
+  return combineAnswers({
+    own,
+    assignee,
+    // A name that resolved to a real Jira agent account (not a name-only MCP agent) that isn't the assignee.
+    borrowed: agent && !same && !String(agent.accountId).startsWith('name:') ? agent.name : null,
+    lookupFailed: agent ? null : `Tenure could not look up agent "${pick.name}". Ask a human before you ${action}.`,
+  });
 }
 
 export async function reportRun(client, { issueKey, summary: text, prLink, testsRun }, accountId) {
