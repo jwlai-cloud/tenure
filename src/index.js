@@ -98,7 +98,7 @@ export async function actions(payload, context) {
       result = await frontDoor.call(tool, { key: issueKey }, asUser());
     } else if (route_ === 'check-autonomy') {
       tool = 'check_autonomy';
-      result = await t.checkAutonomy(asUser(), { issueKey, action: payload.action, agentAccountId: payload.agentAccountId, agentName: payload.agentName });
+      result = await t.checkAutonomy(asUser(), { issueKey, action: payload.action, agentName: payload.agentName });
     } else if (route_ === 'report-run') {
       tool = 'report_run';
       result = await t.reportRun(asUser(), { ...payload, issueKey }, context?.principal?.accountId ?? payload?.context?.accountId);

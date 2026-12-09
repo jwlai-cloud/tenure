@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pickAgent, nameId, waitingForQueue, needsFallbackCheck } from './agent.js';
+import { pickAgent, nameId, waitingForQueue, needsFallbackCheck, stricter } from './agent.js';
 
 const person = { accountId: 'p1', name: 'Lee', isAgent: false };
 const bot = { accountId: 'a1', name: 'Bot', isAgent: true };
@@ -13,8 +13,20 @@ test('calling agent by name wins over a person assignee', () => {
   assert.deepEqual(pickAgent({ agentName: ' Tenure Test Agent ', assignee: person }), { by: 'name', name: 'Tenure Test Agent' });
 });
 
-test('explicit account ID wins over name and assignee', () => {
-  assert.equal(pickAgent({ agentAccountId: 'x', agentName: 'Bot', assignee: bot }).accountId, 'x');
+test('an account ID from the caller is ignored: it could borrow another agent\'s record (S2)', () => {
+  assert.deepEqual(pickAgent({ agentAccountId: 'demo:cursor', assignee: bot }), { by: 'assignee', accountId: 'a1', name: 'Bot' });
+  assert.equal(pickAgent({ agentAccountId: 'demo:cursor', assignee: person }), null);
+});
+
+test('stricter: denied beats require_review beats allowed; unknown counts as strictest (S2)', () => {
+  const allowed = { decision: 'allowed' };
+  const review = { decision: 'require_review' };
+  const denied = { decision: 'denied' };
+  assert.equal(stricter(review, denied), denied);
+  assert.equal(stricter(denied, review), denied);
+  assert.equal(stricter(allowed, review), review);
+  assert.equal(stricter(review, allowed), review);
+  assert.equal(stricter(allowed, { decision: 'weird' }).decision, 'weird');
 });
 
 test('agent assignee used when the caller names no agent', () => {
