@@ -46,10 +46,14 @@ export async function allRecords() {
   return Promise.all(pairs.map((p) => record(p.agentId, p.workType)));
 }
 
-export async function clearAgent(agentId) {
-  const pairs = (await kvs.get('pairs')) ?? [];
-  for (const p of pairs.filter((x) => x.agentId === agentId)) await kvs.delete(pairKey(p.agentId, p.workType));
-  await kvs.set('pairs', pairs.filter((x) => x.agentId !== agentId));
+// Removes an agent's records and any lead-approved levels on them, so "Load demo data" starts clean (S7).
+export async function clearAgent(agentId, store = kvs) {
+  const pairs = (await store.get('pairs')) ?? [];
+  for (const p of pairs.filter((x) => x.agentId === agentId)) {
+    await store.delete(pairKey(p.agentId, p.workType));
+    await store.delete(overrideKey(p.agentId, p.workType));
+  }
+  await store.set('pairs', pairs.filter((x) => x.agentId !== agentId));
 }
 
 export const getDoneAt = (issueId) => kvs.get(`done:${issueId}`);
