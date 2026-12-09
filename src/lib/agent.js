@@ -50,3 +50,17 @@ export const cachedAppType = (v) => typeof v === 'string' && v !== '' && v !== '
 // per 10 minutes, not one per panel load or Done, and a new agent is still picked up soon after.
 export const MISS_TTL_MS = 10 * 60 * 1000;
 export const freshMiss = (v, now = Date.now()) => typeof v === 'string' && v.startsWith('miss@') && now - Number(v.slice(5)) < MISS_TTL_MS;
+
+// The MCP loop (#11 of the Fable list): who gets the credit when a person moves a work item to Done.
+// The newest run reported in the last 14 days that names an agent; null if none. Name-only ledger IDs, so a
+// report can't credit a real Jira agent account. ponytail: callers choose the name, as with check_autonomy;
+// the hard gate reads the real assignee, so this record is advisory, and penalties still need an approved
+// review (S5).
+export const REPORT_CREDIT_MS = 14 * 24 * 3600 * 1000;
+export function creditFromReports(reported = [], now = Date.now(), testAgentName = 'Tenure Test Agent') {
+  const named = reported.filter((r) => String(r?.agentName ?? '').trim() && String(r.agentName).trim().toLowerCase() !== testAgentName.toLowerCase());
+  const latest = named.filter((r) => now - Date.parse(r.at) <= REPORT_CREDIT_MS).sort((a, b) => String(b.at).localeCompare(String(a.at)))[0];
+  if (!latest) return null;
+  const name = String(latest.agentName).trim().slice(0, 80);
+  return { agentId: nameId(name), agentName: name };
+}

@@ -78,6 +78,7 @@ Tenure's tools are exposed over MCP at `https://mcp.atlassian.com/forge/47403e71
 
    Tools from a non-production install carry the environment in their name, for example `check-autonomy_development`.
 3. Give your agent `skill/skill.md`. It tells the agent to ask before risky steps and follow the answer.
+4. Outside agents earn a record too: when an agent passes `agentName` to `report_run` and a person later closes the work item, the completion counts toward that agent's record (after 14 days). A reopen within 14 days is reviewed against it. The record is advisory: the Done gate reads the real assignee.
 
 Checked from Claude Code on 13 Nov 2026 against TNR-8 (a migration work item):
 

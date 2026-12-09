@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cachedAppType, freshMiss, pickAgent, nameId, waitingForQueue, needsFallbackCheck, stricter, combineAnswers } from './agent.js';
+import { creditFromReports, cachedAppType, freshMiss, pickAgent, nameId, waitingForQueue, needsFallbackCheck, stricter, combineAnswers } from './agent.js';
 
 const person = { accountId: 'p1', name: 'Lee', isAgent: false };
 const bot = { accountId: 'a1', name: 'Bot', isAgent: true };
@@ -84,4 +84,15 @@ test('freshMiss: a miss is remembered for 10 minutes, then looked up again (S8)'
   assert.equal(freshMiss(`miss@${now - 11 * 60_000}`, now), false);
   assert.equal(freshMiss('agent', now), false);
   assert.equal(cachedAppType(`miss@${now}`), false);
+});
+
+test('creditFromReports: the newest named report in the last 14 days, as a name-only ledger ID (MCP loop)', () => {
+  const now = Date.parse('2026-12-10T00:00:00Z');
+  const r = (agentName, at) => ({ agentName, at, summary: 'x' });
+  assert.deepEqual(creditFromReports([r('Claude Code', '2026-12-01T00:00:00Z'), r('Cursor', '2026-12-05T00:00:00Z')], now), { agentId: 'name:cursor', agentName: 'Cursor' });
+  assert.equal(creditFromReports([r('Claude Code', '2026-11-20T00:00:00Z')], now), null); // older than 14 days
+  assert.equal(creditFromReports([r(null, '2026-12-09T00:00:00Z'), r('  ', '2026-12-09T00:00:00Z')], now), null); // unnamed
+  assert.equal(creditFromReports([r('tenure test agent', '2026-12-09T00:00:00Z')], now), null); // credited by assignment instead
+  assert.equal(creditFromReports(undefined, now), null);
+  assert.equal(creditFromReports([r('X'.repeat(200), '2026-12-09T00:00:00Z')], now).agentName.length, 80);
 });

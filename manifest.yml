@@ -95,7 +95,7 @@ modules:
       name: report_run
       function: actions
       actionVerb: CREATE
-      description: After working on a Jira work item, report what was done so Tenure can record the run.
+      description: After working on a Jira work item, report what was done so Tenure can record the run. Pass agentName so that, when a person closes the work item, the completion counts toward your record (and a later reopen against it).
       inputs:
         issueKey:
           title: Work item key
@@ -117,6 +117,11 @@ modules:
           type: string
           required: false
           description: Which tests ran and whether they passed.
+        agentName:
+          title: Agent name
+          type: string
+          required: false
+          description: Your name as an agent, e.g. Claude Code. The same name you pass to check_autonomy.
   jira:issuePanel:
     - key: tenure-panel
       title: Tenure

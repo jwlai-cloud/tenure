@@ -6,7 +6,7 @@ import { addSignal, record, allRecords, getDoneAt, setDoneAt, setRun, getRun, ge
 import { workTypeOf, decide, blocksDone, summary, isReopen, UNREVIEWED_REOPEN } from './lib/score.js';
 import { notRecorded } from './lib/fallback.js';
 import { pastAssignees, riskyTypes } from './lib/gate.js';
-import { cachedAppType, freshMiss, pickAgent, nameId, combineAnswers } from './lib/agent.js';
+import { cachedAppType, freshMiss, pickAgent, nameId, combineAnswers, creditFromReports } from './lib/agent.js';
 import { startReview, startBrief } from './agent/index.js';
 
 export const TEST_AGENT_NAME = 'Tenure Test Agent';
@@ -124,6 +124,17 @@ async function onStatus(issueId) {
     const workType = workTypeOf(issue);
     await setDoneAt(issueId, { at: now, agentId: issue.assignee.accountId, agentName: issue.assignee.name, workType });
     await addSignal({ agentId: issue.assignee.accountId, agentName: issue.assignee.name, workType, type: 'completed', issueKey: issue.key });
+    return;
+  }
+  // Not an agent assignee: credit the outside agent that reported a run on it over MCP, if any. Its done
+  // record names that agent, so a reopen within 14 days is reviewed against it like any other.
+  if (issue.statusCategory === 'done' && !done) {
+    const credit = creditFromReports((await getRun(issue.key))?.reported, Date.now(), TEST_AGENT_NAME);
+    if (credit) {
+      const workType = workTypeOf(issue);
+      await setDoneAt(issueId, { at: now, ...credit, workType });
+      await addSignal({ ...credit, workType, type: 'completed', issueKey: issue.key, note: 'From a reported run (report_run)' });
+    }
     return;
   }
   if (issue.statusCategory !== 'done' && done) {
@@ -332,17 +343,17 @@ export async function checkAutonomy(client, { issueKey, action, agentName }) {
   });
 }
 
-export async function reportRun(client, { issueKey, summary: text, prLink, testsRun }, accountId) {
+export async function reportRun(client, { issueKey, summary: text, prLink, testsRun, agentName }, accountId) {
   const issue = await getIssue(client, issueKey);
   // The comment is posted as the app, so check the caller may comment here themselves (S3).
   const perms = await jira(client, route`/rest/api/3/mypermissions?issueKey=${issue.key}&permissions=ADD_COMMENTS`);
   if (!perms?.permissions?.ADD_COMMENTS?.havePermission) return { error: `You can't comment on ${issue.key}, so Tenure can't record a run there for you.` };
-  const run = { summary: String(text ?? '').slice(0, 1000), prLink: prLink ? String(prLink).slice(0, 500) : null, testsRun: testsRun ? String(testsRun).slice(0, 500) : null, reportedBy: accountId ?? null, at: new Date().toISOString() };
+  const run = { summary: String(text ?? '').slice(0, 1000), prLink: prLink ? String(prLink).slice(0, 500) : null, testsRun: testsRun ? String(testsRun).slice(0, 500) : null, reportedBy: accountId ?? null, agentName: agentName ? String(agentName).trim().slice(0, 80) || null : null, at: new Date().toISOString() };
   if (!run.summary.trim()) return { error: 'Give a one or two sentence summary of the run.' };
   const prev = (await getRun(issue.key)) ?? {};
   await setRun(issue.key, { ...prev, reported: [...(prev.reported ?? []), run].slice(-10) });
   const by = accountId ? (await getUser(asApp(), accountId).catch(() => null))?.name : null;
-  const paras = [[{ text: `Agent run reported to Tenure${by ? ` by ${by}` : ''}.` }], [run.summary]];
+  const paras = [[{ text: `Agent run reported to Tenure${run.agentName ? ` for ${run.agentName}` : ''}${by ? ` by ${by}` : ''}.` }], [run.summary]];
   if (run.prLink) paras.push(['PR: ', /^https:\/\//.test(run.prLink) ? { text: run.prLink, href: run.prLink } : run.prLink]);
   if (run.testsRun) paras.push([`Tests: ${run.testsRun}`]);
   // Posted as the app, not as the signed-in person: this is the agent's claim about its own work, and the
