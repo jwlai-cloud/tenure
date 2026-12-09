@@ -5,7 +5,7 @@ import { AgentTimeline } from '@codegeist/agent/timeline.jsx';
 
 const WAITING = 'Waiting for the queue. Tenure tries again within about 10 minutes; click Refresh then.';
 const APPEARANCE = { Probation: 'removed', Supervised: 'moved', Trusted: 'success' };
-const LABEL = { completed: 'Done', merged_clean: 'Merged clean', changes_requested: 'Sent back', reopened: 'Reopened', taken_over: 'Taken over', reverted: 'Reverted', build_failed: 'Broke build' };
+const LABEL = { completed: 'Done', merged_clean: 'Merged clean', changes_requested: 'Sent back', reopened: 'Reopened', reopen_unreviewed: 'Reopened (not reviewed)', taken_over: 'Taken over', reverted: 'Reverted', build_failed: 'Broke build' };
 
 const App = () => {
   const [state, setState] = useState(null);
