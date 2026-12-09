@@ -58,3 +58,12 @@ test('pastAssignees: every account ever assigned, so a chain through another age
   ];
   assert.deepEqual(pastAssignees(values), ['probation-agent', 'other-agent']);
 });
+
+import { riskyTypes } from './gate.js';
+test('riskyTypes: current and past risky labels and components, all of them (S1)', () => {
+  assert.deepEqual(riskyTypes({ labels: ['security', 'migration'] }), ['security', 'migration']);
+  assert.deepEqual(riskyTypes({ labels: ['docs'] }, [{ items: [{ field: 'labels', fromString: 'migration docs', toString: 'docs' }] }]), ['migration']);
+  assert.deepEqual(riskyTypes({ labels: [], components: ['Database'] }), ['database']);
+  assert.deepEqual(riskyTypes({ labels: ['docs'] }, [{ items: [{ field: 'Component', fromString: null, toString: 'Billing' }] }]), []);
+  assert.deepEqual(riskyTypes(), []);
+});

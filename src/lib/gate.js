@@ -1,6 +1,7 @@
 // Pure part of issue #2: add the Tenure gate validator to transitions into Done statuses.
 // Input is the response of POST /rest/api/3/workflows (with values.transitions expanded).
 import { randomUUID } from 'node:crypto';
+import { RISKY } from './score.js';
 
 export const RULE_KEY = 'forge:expression-validator'; // what the workflow editor stores for a Forge validator
 
@@ -45,4 +46,14 @@ export function lastAssigneeChange(changelogValues = []) {
 export function pastAssignees(changelogValues = []) {
   const ids = changelogValues.flatMap((h) => (h.items ?? []).filter((i) => (i.fieldId ?? i.field) === 'assignee').flatMap((i) => [i.from, i.to]));
   return [...new Set(ids.filter(Boolean))];
+}
+
+// Every risky work type the item has now or ever had: current labels and components, plus any label or
+// component value in the changelog. Removing or out-ordering a risky label must not open the gate.
+export function riskyTypes({ labels = [], components = [] } = {}, changelogValues = []) {
+  const past = changelogValues.flatMap((h) => (h.items ?? [])
+    .filter((i) => ['labels', 'components', 'component'].includes(String(i.fieldId ?? i.field).toLowerCase()))
+    .flatMap((i) => `${i.fromString ?? ''} ${i.toString ?? ''}`.split(/\s+/)));
+  const all = [...labels, ...components, ...past].map((t) => String(t ?? '').trim().toLowerCase()).filter(Boolean);
+  return [...new Set(all.filter((t) => RISKY.includes(t)))];
 }
