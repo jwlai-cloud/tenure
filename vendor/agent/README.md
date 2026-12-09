@@ -313,7 +313,7 @@ Each app keeps 10 to 20 golden scenarios. One scenario runs two ways:
 - **Replay**, in `npm test`: the model's replies come from the scenario's `recording`. Fast and free.
 - **Live**, against the real model inside Forge: prints a pass rate for the README.
 
-Tools are replaced by the scenario's `fixtures` in both modes, so evals never touch a site. Copy
+Tools are replaced by the scenario's `fixtures` in both modes, so evals never touch a site. A write tool's `precheck` runs as is unless the scenario's `prechecks` stands in for it, in replay and live alike: a function (same rules as a real precheck), a reason string (refuses), or `'skip'`. Evals pass no site API, so a precheck that reads Jira or Confluence fails closed and refuses: give it a `prechecks` entry. A bad entry (a typo, `false`, an empty string) throws before any model call. Copy
 `evals/sample.js` to start:
 
 ```js
@@ -322,6 +322,7 @@ export const scenarios = [{
   goal: 'Triage DEMO-7.',
   fixtures: { get_issue: ({ key }, ctx) => ({ cite: ctx.cite(key), key, summary: '...' }), add_comment: ({ body }) => ({ readBack: body }) },
   decisions: { add_comment: 'approve' }, // or 'reject'; default approve
+  prechecks: { add_comment: ({ key }) => (key === 'DEMO-9' ? 'item is locked' : undefined) }, // or 'reason', or 'skip'
   expect: { status: 'done', calls: ['get_issue', 'add_comment'], notCalled: ['delete_issue'], cites: ['c1:DEMO-7'], answerIncludes: ['duplicate'], maxModelCalls: 6 },
   recording: [/* model replies, from a live run */],
 }];
