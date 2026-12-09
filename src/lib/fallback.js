@@ -1,7 +1,7 @@
 // What Tenure does when a review ends without an answer (daily cap, budget, model or queue failure).
 // Issue #8. Pure, so it is unit-tested; src/agent/index.js applies it after each step.
 // `verdict` is the cause the reviewer recorded with record_verdict before it stopped, if any.
-// -> null (nothing to do) or { signal: boolean, comment: string }
+// -> null (nothing to do) or { voidCompletion: boolean, comment: string }
 // A penalty needs a person (S5): when the review can't finish (daily cap, budget, model or queue failure),
 // Tenure records nothing and says so. Recording by the plain rule would penalise the agent unreviewed, and
 // would also end a lead's approved level.
@@ -11,14 +11,18 @@ export function fallbackFor(run, verdict = null) {
   if (signalActions.some((a) => a.ok)) return null; // the review already recorded it
   const { event } = run.input ?? {};
   if (event !== 'reopened' && event !== 'taken_over') return null;
-  return { signal: false, comment: notRecorded(event, /daily cap/i.test(run.reason ?? '') ? "the reviewer's daily limit was reached" : 'the review could not finish', verdict) };
+  // The reviewer or a person already found it was not the agent's doing: don't void the completion either.
+  const decidedNot = signalActions.some((a) => a.decision === 'rejected') || (verdict && verdict !== 'agent_fault');
+  const voidCompletion = event === 'reopened' && !decidedNot;
+  return { voidCompletion, comment: notRecorded(event, /daily cap/i.test(run.reason ?? '') ? "the reviewer's daily limit was reached" : 'the review could not finish', verdict, voidCompletion) };
 }
 
 // The comment when a review can't run or finish. Also used when it can't even start.
-export function notRecorded(event, why, verdict = null) {
+export function notRecorded(event, why, verdict = null, voidCompletion = event === 'reopened') {
   const what = event === 'taken_over' ? 'take-over' : 'reopen';
   const found = verdict ? ` Before it stopped, the reviewer's verdict was ${verdict}, but no person approved a signal.` : '';
-  return `Tenure could not finish reviewing this ${what} (${why}). Nothing was recorded against the agent: a penalty needs a review a person approves. The reopened work no longer counts as a clean completion.${found}`;
+  const voided = voidCompletion ? ' The reopened work no longer counts as a clean completion.' : '';
+  return `Tenure could not finish reviewing this ${what} (${why}). Nothing was recorded against the agent: a penalty needs a review a person approves.${voided}${found}`;
 }
 
 // REVIEWER_DAILY_CAP: a whole number of model calls per day, 0 or more. Anything else: the default.

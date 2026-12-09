@@ -4,7 +4,7 @@
 
 - Past the daily cap, or when a review fails or can't start, Tenure now records nothing and says so in a comment. It used to record the reopen by the plain rule: a penalty with no person involved, which also ended a lead's approved level.
 - If the reviewer had reached a verdict before it stopped, the comment names it.
-- This changes ADR 0009's fallback and the README "Cost" line.
+- This replaces the plain-rule fallback from #8 (README "Cost" line updated). ADR 0010 now lists `reopen_unreviewed`. The marker is skipped when the reviewer had already found another cause, or a person rejected the signal.
 
 ## 2026-12-09 — live eval 9/10 and demo rehearsal ($1.11 total, approved)
 

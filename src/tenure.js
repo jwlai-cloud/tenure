@@ -133,8 +133,8 @@ async function onStatus(issueId) {
       started = await startReview({ issueKey: issue.key, agentId: done.agentId, agentName: done.agentName, workType: done.workType, event: 'reopened', eventAt: now }, `reopened:${done.at}`);
     } catch (e) {
       console.warn(`review could not start for ${issue.key}, recording nothing: ${e.message}`);
+      await addComment(asApp(), issue.id, [[notRecorded('reopened', 'the review could not start')]]).catch((err) => console.warn(`comment failed: ${err.message}`));
       await addSignal({ agentId: done.agentId, agentName: done.agentName, workType: done.workType, type: UNREVIEWED_REOPEN, issueKey: issue.key, note: 'Reopened; not reviewed', at: now });
-      await addComment(asApp(), issue.id, [[notRecorded('reopened', 'the review could not start')]]);
       return;
     }
     if (!started) return; // duplicate delivery

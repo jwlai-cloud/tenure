@@ -4,14 +4,15 @@ import { fallbackFor, capFrom, notRecorded } from './fallback.js';
 
 test('a reopen review stopped at the daily cap records nothing and says so (S5)', () => {
   const f = fallbackFor({ status: 'stopped', reason: 'daily cap of 0 model calls reached', input: { event: 'reopened', agentName: 'Bot' } });
-  assert.equal(f.signal, false);
-  assert.match(f.comment, /daily limit was reached.*Nothing was recorded/);
+  assert.equal(f.voidCompletion, true);
+  assert.match(f.comment, /daily limit was reached.*Nothing was recorded.*no longer counts/);
 });
 
 test('a failed take-over review only comments', () => {
   const f = fallbackFor({ status: 'failed', reason: 'model error', input: { event: 'taken_over' } });
-  assert.equal(f.signal, false);
+  assert.equal(f.voidCompletion, false);
   assert.match(f.comment, /could not finish reviewing this take-over/);
+  assert.doesNotMatch(f.comment, /no longer counts/); // nothing is voided for a take-over
 });
 
 test('nothing to do for finished runs, or when the review already recorded the signal', () => {
@@ -23,9 +24,11 @@ test('nothing to do for finished runs, or when the review already recorded the s
 test('an unapproved agent_fault verdict is reported but still records nothing (S5)', () => {
   const stopped = { status: 'stopped', reason: 'budget', input: { event: 'reopened' } };
   const f = fallbackFor(stopped, 'agent_fault');
-  assert.equal(f.signal, false);
+  assert.equal(f.voidCompletion, true);
   assert.match(f.comment, /verdict was agent_fault, but no person approved/);
-  assert.equal(fallbackFor({ ...stopped, answer: { actions: [{ tool: 'record_outcome_signal', decision: 'approved', ok: false }] } }).signal, false);
+  // Another cause found, or a person rejected the signal: the completion is not voided either.
+  assert.equal(fallbackFor(stopped, 'scope_change').voidCompletion, false);
+  assert.equal(fallbackFor({ ...stopped, answer: { actions: [{ tool: 'record_outcome_signal', decision: 'rejected', ok: false }] } }).voidCompletion, false);
 });
 
 test('cancelled, unknown events and missing input do nothing', () => {
