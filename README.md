@@ -23,9 +23,10 @@ You need a Jira Cloud site with Rovo and Jira admin rights (for the demo project
    - If the message says it could not find "Tenure Test Agent", do step 2, then click again.
    - If it says the gate could not be added, that the workflow is shared with other projects, or that no transition into Done was found, add the gate by hand: project settings → Workflows → Edit → each transition into Done → Validate details → **Tenure autonomy gate** → Update workflow.
 4. **Assign the migration work item to Tenure Test Agent.** It shows in the assignee picker like a person.
+   - **About the test agent:** Tenure Test Agent does no real work. When you assign it, Tenure runs a short simulated run on its behalf: it applies the autonomy rule and usually moves the item, to Done if allowed, otherwise to In Progress for a person. Its comments say "(simulated run)". This is separate from Rovo's own agent run in the work item's Agents section. Real outcomes come from what happens next: reopens, take-overs and reviews.
    - **Expect, within a few seconds:** a Tenure comment saying the agent is on **Probation** for migration work, that finishing is **denied**, and that the gate is on.
    - **Expect:** the work item moves to In Progress.
-   - **Expect:** the **Tenure** panel (apps button under the title) shows the record card: level, record, last outcomes.
+   - **Expect:** the **Tenure** panel shows the record card: level, record, last outcomes. The first time on each work item, add it from the apps button under the title → **Tenure**.
    - **Expect, after about 30 seconds:** a **Mission brief** in the panel. In our runs it gave the goal, the constraints and the two seeded migration failures, each point cited; a model writes it, so the wording differs. If it shows "The brief could not be prepared", the agent still gets the rule-built brief. Click **Refresh** if the panel was already open.
    - **Expect:** the work item's **Agents** section shows Jira's own run of the agent. It calls `check_autonomy` and hands the work back.
 5. **Try to move it to Done.**
@@ -38,14 +39,15 @@ You need a Jira Cloud site with Rovo and Jira admin rights (for the demo project
 7. **Reopen the docs work item with a reason.** Add a comment such as "Reopening: the Docker section still says Node 18.", then move it back to In Progress.
    - **Expect:** a Tenure comment saying it is reviewing the reopen.
    - **Expect, after about 30 seconds:** the panel's **Outcome review** lists each step: work item, history, comments, record. It ends with **Approve record_outcome_signal?** and its evidence.
-   - Click **Approve**. **Expect:** the timeline shows who approved, the change and the read-back, e.g. "1 reopened of 8 docs outcomes. Supervised." The docs level drops from Trusted to Supervised.
+   - Click **Approve**. **Expect:** the timeline shows who approved, the change and the read-back, e.g. "1 reopened of 7 docs outcomes. Supervised." The docs level drops from Trusted to Supervised.
 8. **Ask the agent in Rovo Chat.** Pick **Tenure Test Agent** and ask "May you run the migration for TNR-1? Check your autonomy first." Use your migration work item's key.
    - **Expect:** it answers that it may not, quoting Probation, and offers a draft for a person to review.
 9. **Ask Tenure from an outside agent over MCP (optional).** Tenure's MCP tools are off by default, even on sites with Rovo.
    - An org admin turns them on in the app's settings: **Admin → Apps → Connected apps → Tenure → Expose tools via external MCP endpoint**.
    - Add the endpoint to your MCP client and sign in when asked. The config for Claude Code is under "For outside agents" below.
    - Ask your agent to call Tenure's `check_autonomy` tool (listed as `check-autonomy`, with a suffix such as `_development` on a non-production install) for the migration work item, with `agentName` "Claude Code" and action `merge`.
-   - **Expect:** `require_review`, "Supervised on migration work: a human must approve before you merge." Claude Code has no migration history, so it starts Supervised.
+   - **Expect:** `require_review`, "Supervised on migration work: a human must approve before you merge." Claude Code has no migration history, so it starts Supervised. This is the migration item you took over in step 5, so it's assigned to you.
+   - If the item were still assigned to Tenure Test Agent, the answer would be `denied` either way: the assignee's record applies, whether or not you pass `agentName` (the demo video uses this, DEMO.md step 3).
 
 ### What runs where
 

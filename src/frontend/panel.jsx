@@ -82,7 +82,8 @@ const App = () => {
         <Stack space="space.050">
           <Heading as="h4" size="medium">Mission brief</Heading>
           {['queued', 'running'].includes(brief.status) && <Text>{brief.waiting ? WAITING : 'Preparing the brief…'}</Text>}
-          {brief.status === 'done' && brief.summary && <Text>{brief.summaryFailed ? `Could not read: ${brief.summary}` : brief.summary}</Text>}
+          {/* The summary repeats the cited bullets, so show it only when there are none, or when it is a failed-read note. */}
+          {brief.status === 'done' && brief.summary && (brief.summaryFailed || !brief.claims?.length) && <Text>{brief.summaryFailed ? `Could not read: ${brief.summary}` : brief.summary}</Text>}
           {brief.status === 'done' &&
             brief.claims.map((c, i) => (
               <Text key={i}>
