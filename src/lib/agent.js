@@ -57,10 +57,20 @@ export const freshMiss = (v, now = Date.now()) => typeof v === 'string' && v.sta
 // the hard gate reads the real assignee, so this record is advisory, and penalties still need an approved
 // review (S5).
 export const REPORT_CREDIT_MS = 14 * 24 * 3600 * 1000;
+// Each report credits at most one Done (`credited`), so cycling Done and reopen can't start a review per
+// cycle. Returns the report's index too, so the caller can mark it.
 export function creditFromReports(reported = [], now = Date.now(), testAgentName = 'Tenure Test Agent') {
-  const named = reported.filter((r) => String(r?.agentName ?? '').trim() && String(r.agentName).trim().toLowerCase() !== testAgentName.toLowerCase());
-  const latest = named.filter((r) => now - Date.parse(r.at) <= REPORT_CREDIT_MS).sort((a, b) => String(b.at).localeCompare(String(a.at)))[0];
-  if (!latest) return null;
-  const name = String(latest.agentName).trim().slice(0, 80);
-  return { agentId: nameId(name), agentName: name };
+  const test = cleanName(testAgentName).toLowerCase();
+  const candidates = reported
+    .map((r, index) => ({ r, index, name: cleanName(r?.agentName) }))
+    .filter(({ r, name }) => name && name.toLowerCase() !== test && !r.credited && now - Date.parse(r.at) <= REPORT_CREDIT_MS)
+    .sort((a, b) => String(b.r.at).localeCompare(String(a.r.at)));
+  const latest = candidates[0];
+  return latest ? { agentId: nameId(latest.name), agentName: latest.name, index: latest.index } : null;
+}
+
+// A caller-chosen agent name, made safe to store, show in comments and put in a prompt: one line of
+// printable characters, whitespace collapsed, Unicode-normalised (NFKC), at most 80 characters.
+export function cleanName(v) {
+  return String(v ?? '').normalize('NFKC').replace(/[\p{C}]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
 }
