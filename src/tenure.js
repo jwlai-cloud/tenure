@@ -4,6 +4,7 @@
 import { asApp, route, jira, getIssue, getUser, addComment } from './atlassian.js';
 import { addSignal, record, allRecords, getDoneAt, setDoneAt, setRun, getRun, getMeta, setMeta } from './store.js';
 import { workTypeOf, decide, blocksDone, summary, isReopen } from './lib/score.js';
+import { notRecorded } from './lib/fallback.js';
 import { pastAssignees, riskyTypes } from './lib/gate.js';
 import { pickAgent, nameId } from './lib/agent.js';
 import { startReview, startBrief } from './agent/index.js';
@@ -125,19 +126,14 @@ async function onStatus(issueId) {
     await setDoneAt(issueId, null);
     if (!isReopen({ fromCategory: 'done', toCategory: issue.statusCategory, doneAt: done.at, now })) return;
     // The Outcome Reviewer decides whether the reopen was the agent's doing (ADR 0009).
-    // If a run cannot start (daily cap, model down), fall back to the plain rule.
+    // If a run cannot start, nothing is recorded: a penalty needs a review a person approves (S5).
     // One review per reopen: `done.at` identifies it, so a second delivery of the event starts nothing.
     let started;
     try {
       started = await startReview({ issueKey: issue.key, agentId: done.agentId, agentName: done.agentName, workType: done.workType, event: 'reopened', eventAt: now }, `reopened:${done.at}`);
     } catch (e) {
-      console.warn(`review could not start for ${issue.key}, recording by rule: ${e.message}`);
-      await addSignal({ agentId: done.agentId, agentName: done.agentName, workType: done.workType, type: 'reopened', issueKey: issue.key, note: `Reopened to ${issue.status}` });
-      const rec = await record(done.agentId, done.workType);
-      await addComment(asApp(), issue.id, [
-        [{ text: `Tenure recorded a reopen against ${done.agentName}.` }],
-        [`Reopened within 14 days of Done. ${summary(rec, done.workType)}`],
-      ]);
+      console.warn(`review could not start for ${issue.key}, recording nothing: ${e.message}`);
+      await addComment(asApp(), issue.id, [[notRecorded('reopened', 'the review could not start')]]);
       return;
     }
     if (!started) return; // duplicate delivery

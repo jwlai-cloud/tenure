@@ -1,5 +1,11 @@
 # Tenure progress
 
+## 2026-12-10 — S5: no penalty without a review
+
+- Past the daily cap, or when a review fails or can't start, Tenure now records nothing and says so in a comment. It used to record the reopen by the plain rule: a penalty with no person involved, which also ended a lead's approved level.
+- If the reviewer had reached a verdict before it stopped, the comment names it.
+- This changes ADR 0009's fallback and the README "Cost" line.
+
 ## 2026-12-09 — live eval 9/10 and demo rehearsal ($1.11 total, approved)
 
 - **Live eval** (runtime 9b0db81): **9 passed, 1 failed, 0 not run, $0.88**, measured from `evalCost` lines.

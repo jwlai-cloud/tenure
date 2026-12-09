@@ -174,11 +174,7 @@ export async function afterStep(runId) {
     return; // already done
   }
   try {
-    const i = run.input;
-    if (f.signal) {
-      await store.addSignal({ agentId: i.agentId, agentName: i.agentName, workType: i.workType, type: 'reopened', issueKey: i.issueKey, note: `Recorded by rule: ${run.reason ?? 'review ended early'}`, ...(i.eventAt ? { at: i.eventAt } : {}) });
-    }
-    await addComment(api.asApp(), i.issueKey, [[f.comment]]);
+    await addComment(api.asApp(), run.input.issueKey, [[f.comment]]); // nothing is recorded (S5)
   } catch (e) {
     await kvs.delete(key).catch(() => {});
     throw e;
