@@ -89,3 +89,8 @@ test('scenario 3 passes when the level proposal has a long reason (actions keep 
   assert.equal(typeof r.run.answer.actions.find((a) => a.tool === 'propose_level_change').args, 'string'); // the live case
   assert.deepEqual([...r.failures, ...(s.verify?.(r) ?? [])], []);
 });
+
+test('the reviewer is told that reported runs are the agent\'s own claims (S3)', async () => {
+  const { REVIEWER_SYSTEM } = await import('../src/agent/reviewer.js');
+  assert.match(REVIEWER_SYSTEM, /"Agent run reported to Tenure" are the agent's own claims/);
+});

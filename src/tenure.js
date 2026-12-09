@@ -330,6 +330,9 @@ export async function reportRun(client, { issueKey, summary: text, prLink, tests
   const paras = [[{ text: 'Agent run reported to Tenure.' }], [run.summary]];
   if (run.prLink) paras.push(['PR: ', /^https:\/\//.test(run.prLink) ? { text: run.prLink, href: run.prLink } : run.prLink]);
   if (run.testsRun) paras.push([`Tests: ${run.testsRun}`]);
-  await addComment(client, issue.id, paras);
+  // Posted as the app, not as the signed-in person: this is the agent's claim about its own work, and the
+  // Outcome Reviewer must not read it as a person's comment (S3). Reading the work item above, as the
+  // caller, still checks they can see it.
+  await addComment(asApp(), issue.id, paras);
   return { recorded: true, workItem: issue.key };
 }
