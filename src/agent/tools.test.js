@@ -23,10 +23,10 @@ function fakeStore(seed = {}) {
     ovr,
     record,
     allRecords: async () => Promise.all(Object.values(recs).map((r) => record(r.agentId, r.workType))),
-    addSignal: async ({ agentId, agentName, workType, type, issueKey, note, id, evidence, source, at = '2026-11-12T00:00:00Z' }) => {
+    addSignal: async ({ agentId, agentName, workType, type, issueKey, note, id, evidence, source, approvedBy, at = '2026-11-12T00:00:00Z' }) => {
       const r = (recs[k(agentId, workType)] ??= { agentId, agentName, workType, signals: [] });
       if (id && r.signals.some((s) => s.id === id)) return r;
-      r.signals.push({ type, issueKey, note, at, id, evidence, source });
+      r.signals.push({ type, issueKey, note, at, id, evidence, source, ...(approvedBy ? { approvedBy } : {}) });
       return r;
     },
     setLevelOverride: async (agentId, workType, o) => {
@@ -155,7 +155,7 @@ test('history reads the last page when there are more than 100 changes', async (
   assert.equal(out.earlierChangesOmitted, true);
 });
 
-test('an agent-written signal does not end an approved level; a retry does not re-apply it', async () => {
+test('an unapproved agent-written signal does not end an approved level; a retry does not re-apply it', async () => {
   const store = fakeStore(probation);
   const tools = makeTools({ jira: null, route, store });
   const args = { agentId: 'bot', workType: 'migration', level: 'Supervised', reason: 'Spec problems.' };
@@ -277,4 +277,13 @@ test('record_outcome_signal: only the run\'s own event type, and the name from t
   await tool.run({ agentId: 'bot', agentName: 'Totally Someone Else', workType: 'migration', type: 'reopened', workItem: 'TNR-1', evidence: 'x' }, c);
   assert.equal(stored.agentName, 'Bot');
   assert.match(signalProblem('reopened', { input: {} }), /records no outcome/); // no event on the run: fail closed
+});
+
+test('an approved record_outcome_signal ends an approved level (S4)', async () => {
+  const store = fakeStore(probation);
+  const tools = makeTools({ jira: null, route, store });
+  await tools.proposeLevelChange.run({ agentId: 'bot', workType: 'migration', level: 'Supervised', reason: 'x' }, ctx({ approvedBy: 'lead-1' }));
+  assert.equal((await store.record('bot', 'migration')).level, 'Supervised');
+  await tools.recordOutcomeSignal.run({ agentId: 'bot', workType: 'migration', type: 'reopened', workItem: 'TNR-1', evidence: 'x' }, ctx({ approvedBy: 'lead-1', idempotencyKey: 'r2:c1', input: { issueKey: 'TNR-1', agentId: 'bot', agentName: 'Bot', workType: 'migration', event: 'reopened', eventAt: '2026-11-14T00:00:00Z' } }));
+  assert.equal((await store.record('bot', 'migration')).level, 'Probation');
 });

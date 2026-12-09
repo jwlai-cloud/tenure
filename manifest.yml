@@ -86,16 +86,11 @@ modules:
           type: string
           required: true
           description: One of open_pr, merge, migrate, deploy, complete.
-        agentAccountId:
-          title: Agent account ID
-          type: string
-          required: false
-          description: The agent's Atlassian account ID. Defaults to the work item's assignee.
         agentName:
           title: Agent name
           type: string
           required: false
-          description: Your name as an agent, e.g. Tenure Test Agent or Claude Code. Tenure scores this agent. Without it, Tenure scores the assignee if it is an AI agent.
+          description: Your name as an agent, e.g. Tenure Test Agent or Claude Code. Tenure scores this agent; if the work item is assigned to another AI agent, the stricter answer applies. Without it, Tenure scores the assignee if it is an AI agent.
     - key: report-run
       name: report_run
       function: actions

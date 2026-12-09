@@ -1,6 +1,6 @@
 import Resolver from '@forge/resolver';
 
-import { asUser } from './atlassian.js';
+import { asUser, assertJiraAdmin } from './atlassian.js';
 import { allRecords, getRun } from './store.js';
 import { summary } from './lib/score.js';
 import * as t from './tenure.js';
@@ -66,10 +66,13 @@ resolver.define('getHome', async () => ({
   projectKey: await demoKey(),
 }));
 
-resolver.define('demoProject', ({ context }) => demoProject({ accountId: context.accountId }));
-resolver.define('demoHistory', () => demoHistory());
-resolver.define('demoIssues', () => demoIssues());
+// Load demo data replaces the site's demo records and history, so only a Jira admin may run it (S7).
+const ADMIN_ONLY = 'Only Jira admins can load demo data.';
+resolver.define('demoProject', async ({ context }) => { await assertJiraAdmin(ADMIN_ONLY); return demoProject({ accountId: context.accountId }); });
+resolver.define('demoHistory', async () => { await assertJiraAdmin(ADMIN_ONLY); return demoHistory(); });
+resolver.define('demoIssues', async () => { await assertJiraAdmin(ADMIN_ONLY); return demoIssues(); });
 resolver.define('demoGate', async ({ context }) => {
+  await assertJiraAdmin(ADMIN_ONLY);
   const gateKey = gateKeyFrom(context.localId);
   if (!gateKey.endsWith('/static/tenure-gate')) throw new Error(`Cannot work out the gate's ID from ${context.localId}.`);
   return demoGate({ gateKey });
@@ -98,7 +101,7 @@ export async function actions(payload, context) {
       result = await frontDoor.call(tool, { key: issueKey }, asUser());
     } else if (route_ === 'check-autonomy') {
       tool = 'check_autonomy';
-      result = await t.checkAutonomy(asUser(), { issueKey, action: payload.action, agentAccountId: payload.agentAccountId, agentName: payload.agentName });
+      result = await t.checkAutonomy(asUser(), { issueKey, action: payload.action, agentName: payload.agentName });
     } else if (route_ === 'report-run') {
       tool = 'report_run';
       result = await t.reportRun(asUser(), { ...payload, issueKey }, context?.principal?.accountId ?? payload?.context?.accountId);

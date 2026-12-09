@@ -4,7 +4,7 @@ import { webTrigger } from '@forge/api';
 import { kvs } from '@forge/kvs';
 import { Queue, InvocationError, InvocationErrorCode } from '@forge/events';
 import { randomBytes } from 'node:crypto';
-import { asApp, asUser, route, jira } from './atlassian.js';
+import { asApp, asUser, route, jira, assertJiraAdmin } from './atlassian.js';
 import { addSignal } from './store.js';
 import { getIssueWithAgent } from './tenure.js';
 import { workTypeOf } from './lib/score.js';
@@ -144,8 +144,7 @@ async function handle({ eventKey, data, receivedAt }) {
 // ---------- Setup (Jira admins only: the secret is shown) ----------
 
 export async function bitbucketSetup({ projectKey, repo, rotate }) {
-  const perms = await jira(asUser(), route`/rest/api/3/mypermissions?permissions=ADMINISTER`);
-  if (!perms?.permissions?.ADMINISTER?.havePermission) throw new Error('Only Jira admins can connect a Bitbucket repository.');
+  await assertJiraAdmin('Only Jira admins can connect a Bitbucket repository.');
   const name = String(repo ?? '').trim();
   if (!isRepoName(name)) throw new Error('Give the repository as workspace/repository, for example acme/pump-firmware.');
   if (!/^[A-Z][A-Z0-9_]{1,9}$/.test(String(projectKey))) throw new Error('Give a Jira project key, for example TNR.');

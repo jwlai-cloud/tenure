@@ -36,7 +36,10 @@ export const isRisky = (workType) => RISKY.includes(norm(workType));
 // A completion counts only once it has stood for 14 days with no reopen or take-over of the same
 // work item after it (ADR 0010). Until then it is pending; after a later failure it is void.
 export const SETTLE_MS = 14 * 24 * 3600 * 1000;
-const VOIDS_COMPLETION = ['reopened', 'taken_over'];
+// 'reopen_unreviewed' (S5): a reopen Tenure could not review. It has no weight, so it never counts against
+// the agent, but the reopened work no longer counts as a clean completion either.
+export const UNREVIEWED_REOPEN = 'reopen_unreviewed';
+const VOIDS_COMPLETION = ['reopened', 'taken_over', UNREVIEWED_REOPEN];
 
 export function completionState(s, signals, now) {
   const failedLater = s.issueKey && signals.some((x) => VOIDS_COMPLETION.includes(x.type) && x.issueKey === s.issueKey && String(x.at) > String(s.at));
@@ -124,11 +127,11 @@ export function isReopen({ fromCategory, toCategory, doneAt, now }) {
 // ponytail: "any newer signal clears it" is the simplest expiry. Add a hold period if leads ask.
 export function effectiveLevel(computed, override, signals = [], now = Date.now()) {
   if (!override || !LEVELS.includes(override.level)) return { ...computed, computedLevel: computed.level };
-  // Only outcomes observed in Jira end an approved level. A signal an agent wrote does not:
-  // otherwise an agent could clear a lead's decision on its own. A completion ends it only once it
+  // Only outcomes observed in Jira, or agent-written ones a person approved, end an approved level. An
+  // unapproved agent signal does not: otherwise an agent could clear a lead's decision on its own (S4). A completion ends it only once it
   // counts, i.e. from 14 days after it (ADR 0010).
   const effectiveAt = (x) => (x.type === 'completed' ? (completionState(x, signals, now) === 'counted' ? new Date(Date.parse(x.at) + SETTLE_MS).toISOString() : null) : String(x.at));
-  const newer = signals.some((x) => x.source !== 'agent' && effectiveAt(x) !== null && effectiveAt(x) > String(override.at));
+  const newer = signals.some((x) => WEIGHTS[x.type] !== undefined && (x.source !== 'agent' || x.approvedBy) && effectiveAt(x) !== null && effectiveAt(x) > String(override.at));
   if (newer) return { ...computed, computedLevel: computed.level };
   return { ...computed, level: override.level, computedLevel: computed.level, approvedBy: override.by ?? null };
 }
