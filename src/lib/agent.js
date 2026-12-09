@@ -44,4 +44,9 @@ export function combineAnswers({ own, assignee, borrowed, lookupFailed }) {
 }
 
 // An appType worth caching or trusting from the cache. 'unknown' was cached by older versions on a miss (S8).
-export const cachedAppType = (v) => typeof v === 'string' && v !== '' && v !== 'unknown';
+export const cachedAppType = (v) => typeof v === 'string' && v !== '' && v !== 'unknown' && !v.startsWith('miss@');
+
+// A miss is remembered briefly ('miss@<ms>'), so an account that never returns an appType costs one lookup
+// per 10 minutes, not one per panel load or Done, and a new agent is still picked up soon after.
+export const MISS_TTL_MS = 10 * 60 * 1000;
+export const freshMiss = (v, now = Date.now()) => typeof v === 'string' && v.startsWith('miss@') && now - Number(v.slice(5)) < MISS_TTL_MS;

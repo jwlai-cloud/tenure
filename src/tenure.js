@@ -6,7 +6,7 @@ import { addSignal, record, allRecords, getDoneAt, setDoneAt, setRun, getRun, ge
 import { workTypeOf, decide, blocksDone, summary, isReopen, UNREVIEWED_REOPEN } from './lib/score.js';
 import { notRecorded } from './lib/fallback.js';
 import { pastAssignees, riskyTypes } from './lib/gate.js';
-import { cachedAppType, pickAgent, nameId, combineAnswers } from './lib/agent.js';
+import { cachedAppType, freshMiss, pickAgent, nameId, combineAnswers } from './lib/agent.js';
 import { startReview, startBrief } from './agent/index.js';
 
 export const TEST_AGENT_NAME = 'Tenure Test Agent';
@@ -18,12 +18,13 @@ async function withAppType(client, issue) {
   if (!a || a.accountType !== 'app' || a.appType) return issue;
   const key = `appType:${a.accountId}`;
   let appType = await getMeta(key);
-  if (!cachedAppType(appType)) {
+  if (freshMiss(appType)) appType = 'unknown';
+  else if (!cachedAppType(appType)) {
     const users = await jira(client, route`/rest/api/3/user/assignable/search?issueKey=${issue.key}&accountId=${a.accountId}`);
     const found = users?.find((u) => u.accountId === a.accountId)?.appType;
     // Cache only a real answer: a miss (the account not assignable here yet, or a slow agent setup) must
     // not mark it "not an agent" forever (S8).
-    if (cachedAppType(found)) await setMeta(key, found);
+    await setMeta(key, cachedAppType(found) ? found : `miss@${Date.now()}`);
     appType = found ?? 'unknown';
   }
   issue.assignee = { ...a, appType, isAgent: appType === 'agent' };
