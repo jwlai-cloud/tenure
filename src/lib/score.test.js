@@ -124,3 +124,14 @@ test('an approved agent-written signal ends an approved level; an unapproved one
   assert.equal(effectiveLevel({ level: 'Probation' }, override, [...base, agentSignal], NOW).level, 'Trusted');
   assert.equal(effectiveLevel({ level: 'Probation' }, override, [...base, { ...agentSignal, approvedBy: 'lead-1' }], NOW).level, 'Probation');
 });
+
+test('an unreviewed reopen voids the completion but is no penalty and ends no approved level (S5)', () => {
+  const done = { type: 'completed', issueKey: 'D', at: '2026-11-01T00:00:00Z' };
+  const unreviewed = { type: 'reopen_unreviewed', issueKey: 'D', at: '2026-11-02T00:00:00Z' };
+  const r = score([done, unreviewed]);
+  assert.equal(r.counts.completed ?? 0, 0); // voided
+  assert.equal(r.counts.reopen_unreviewed, undefined); // not a sample
+  assert.equal(r.samples, 0);
+  const override = { level: 'Trusted', at: '2026-11-01T12:00:00Z' };
+  assert.equal(effectiveLevel({ level: 'Supervised' }, override, [unreviewed], NOW).level, 'Trusted');
+});

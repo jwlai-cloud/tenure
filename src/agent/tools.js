@@ -49,6 +49,16 @@ export function targetProblem({ agentId, workType, workItem }, ctx) {
   if (workItem !== undefined && workItem !== i.issueKey) return `workItem must be this run's work item (${i.issueKey}).`;
   return undefined;
 }
+// The reviewer records only the outcome its run is about: a reopen review records "reopened", a take-over
+// review "taken_over". Nothing else (no "reverted", no "completed") comes from the model (S6).
+export const SIGNAL_TYPES = ['reopened', 'taken_over'];
+export function signalProblem(type, ctx) {
+  if (!SIGNAL_TYPES.includes(type)) return `type must be one of ${SIGNAL_TYPES.join(', ')}.`;
+  const event = ctx.input?.event;
+  if (!event) return 'this run reviews no reopen or take-over, so it records no outcome.';
+  if (type !== event) return `type must be this run's event (${event}).`;
+  return undefined;
+}
 function sameTarget(args, ctx) {
   const problem = targetProblem(args, ctx);
   if (problem) throw new Error(problem);
@@ -287,18 +297,21 @@ export function makeTools({ jira, route, store }) {
       type: 'object',
       properties: {
         agentId: { type: 'string', description: 'Agent ledger ID' },
-        agentName: { type: 'string', description: 'Agent display name' },
+        agentName: { type: 'string', description: 'Ignored: Tenure uses the name of this run\'s agent' },
         workType: { type: 'string', description: 'Work type, e.g. migration' },
-        type: { type: 'string', enum: Object.keys(WEIGHTS), description: 'The outcome' },
+        type: { type: 'string', enum: SIGNAL_TYPES, description: 'The outcome: the event this run reviews' },
         workItem: KEY,
         evidence: { type: 'string', maxLength: 600, description: 'What you saw that shows this outcome was the agent\'s doing. Name the items you read.' },
       },
       required: ['agentId', 'workType', 'type', 'workItem', 'evidence'],
       additionalProperties: false,
     },
-    precheck: ({ agentId, workType, workItem }, ctx) => targetProblem({ agentId, workType, workItem }, ctx),
-    async run({ agentId, agentName, workType, type, workItem, evidence }, ctx) {
+    precheck: ({ agentId, workType, workItem, type }, ctx) => targetProblem({ agentId, workType, workItem }, ctx) ?? signalProblem(type, ctx),
+    async run({ agentId, workType, type, workItem, evidence }, ctx) {
       sameTarget({ agentId, workType, workItem }, ctx);
+      const problem = signalProblem(type, ctx);
+      if (problem) throw new Error(problem);
+      const agentName = ctx.input?.agentName; // never from the model's arguments (S6)
       // The runtime keeps idempotencyKey stable across retries, so a retried step adds nothing.
       await store.addSignal({ agentId, agentName, workType, type, issueKey: workItem, note: trim(evidence, 300), evidence: trim(evidence, 600), id: ctx.idempotencyKey, source: 'agent', ...(ctx.approvedBy ? { approvedBy: ctx.approvedBy } : {}), ...(ctx.input?.eventAt ? { at: ctx.input.eventAt } : {}) }); // dated at the event, not the approval (ADR 0010)
       const r = await store.record(agentId, workType);

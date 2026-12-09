@@ -38,7 +38,7 @@ function fakeStore(seed = {}) {
 }
 
 const route = (strings, ...vals) => strings.reduce((out, s, i) => out + s + (vals[i] ?? ''), '');
-const ctx = (extra = {}) => ({ runId: 'r1', callId: 'c1', input: { issueKey: 'TNR-1', agentId: 'bot', workType: 'migration' }, idempotencyKey: 'r1:c1', cite: (id) => `c1:${id}`, asApp: () => 'app', log() {}, ...extra });
+const ctx = (extra = {}) => ({ runId: 'r1', callId: 'c1', input: { issueKey: 'TNR-1', agentId: 'bot', workType: 'migration', event: 'reopened' }, idempotencyKey: 'r1:c1', cite: (id) => `c1:${id}`, asApp: () => 'app', log() {}, ...extra });
 const sig = (type, i, issueKey) => ({ type, issueKey, at: `2026-11-0${i}T00:00:00Z` });
 const probation = { 'bot:migration': { agentId: 'bot', agentName: 'Bot', workType: 'migration', signals: [sig('completed', 1, 'T-1'), sig('reverted', 2, 'T-2'), sig('completed', 3, 'T-3'), sig('reverted', 4, 'T-4'), sig('completed', 5, 'T-5')] } };
 
@@ -160,7 +160,7 @@ test('an unapproved agent-written signal does not end an approved level; a retry
   const tools = makeTools({ jira: null, route, store });
   const args = { agentId: 'bot', workType: 'migration', level: 'Supervised', reason: 'Spec problems.' };
   await tools.proposeLevelChange.run(args, ctx());
-  await tools.recordOutcomeSignal.run({ agentId: 'bot', workType: 'migration', type: 'reverted', workItem: 'TNR-1', evidence: 'x' }, ctx({ idempotencyKey: 'r1:c2' }));
+  await tools.recordOutcomeSignal.run({ agentId: 'bot', workType: 'migration', type: 'reopened', workItem: 'TNR-1', evidence: 'x' }, ctx({ idempotencyKey: 'r1:c2' }));
   store.recs['bot:migration'].signals.at(-1).at = '2026-11-14T00:00:00Z';
   assert.equal((await store.record('bot', 'migration')).level, 'Supervised');
   // An observed signal ends it; the retried approval (same key) must not bring it back.
@@ -181,7 +181,7 @@ test('write tools refuse another agent, work type or work item', async () => {
 test('an outcome signal is dated at the event, not at the approval', async () => {
   const store = fakeStore(probation);
   const tools = makeTools({ jira: null, route, store });
-  const c = ctx({ input: { issueKey: 'TNR-1', agentId: 'bot', workType: 'migration', eventAt: '2026-11-10T08:00:00Z' } });
+  const c = ctx({ input: { issueKey: 'TNR-1', agentId: 'bot', workType: 'migration', event: 'reopened', eventAt: '2026-11-10T08:00:00Z' } });
   await tools.recordOutcomeSignal.run({ agentId: 'bot', workType: 'migration', type: 'reopened', workItem: 'TNR-1', evidence: 'x' }, c);
   assert.equal(store.recs['bot:migration'].signals.at(-1).at, '2026-11-10T08:00:00Z');
 });
@@ -256,9 +256,27 @@ test('write tools refuse a wrong target in precheck, before anyone is asked to a
   const c = ctx();
   assert.match(tools.recordOutcomeSignal.precheck({ agentId: 'other', workType: 'migration', workItem: 'TNR-1' }, c), /this run's agent/);
   assert.match(tools.recordOutcomeSignal.precheck({ agentId: 'bot', workType: 'migration', workItem: 'TNR-2' }, c), /this run's work item/);
-  assert.equal(tools.recordOutcomeSignal.precheck({ agentId: 'bot', workType: 'migration', workItem: 'TNR-1' }, c), undefined);
+  assert.equal(tools.recordOutcomeSignal.precheck({ agentId: 'bot', workType: 'migration', workItem: 'TNR-1', type: 'reopened' }, c), undefined);
   assert.match(tools.proposeLevelChange.precheck({ agentId: 'bot', workType: 'docs' }, c), /this run's work type/);
   assert.equal(tools.proposeLevelChange.precheck({ agentId: 'bot', workType: 'migration' }, c), undefined);
+});
+
+test('record_outcome_signal: only the run\'s own event type, and the name from the run, not the model (S6)', async () => {
+  const { signalProblem } = await import('./tools.js');
+  const store = fakeStore(probation);
+  const tool = makeTools({ jira: null, route, store }).recordOutcomeSignal;
+  const c = ctx({ input: { issueKey: 'TNR-1', agentId: 'bot', agentName: 'Bot', workType: 'migration', event: 'reopened' } });
+  assert.match(tool.precheck({ agentId: 'bot', workType: 'migration', workItem: 'TNR-1', type: 'reverted' }, c), /one of reopened, taken_over/);
+  assert.match(tool.precheck({ agentId: 'bot', workType: 'migration', workItem: 'TNR-1', type: 'taken_over' }, c), /this run's event \(reopened\)/);
+  assert.equal(tool.precheck({ agentId: 'bot', workType: 'migration', workItem: 'TNR-1', type: 'reopened' }, c), undefined);
+  await assert.rejects(tool.run({ agentId: 'bot', workType: 'migration', type: 'completed', workItem: 'TNR-1', evidence: 'x' }, c), /one of reopened/);
+  assert.deepEqual(tool.schema.properties.type.enum, ['reopened', 'taken_over']);
+  let stored;
+  store.addSignal = async (sig) => { stored = sig; };
+  store.record = async () => ({ level: 'Probation', samples: 6, signals: [] });
+  await tool.run({ agentId: 'bot', agentName: 'Totally Someone Else', workType: 'migration', type: 'reopened', workItem: 'TNR-1', evidence: 'x' }, c);
+  assert.equal(stored.agentName, 'Bot');
+  assert.match(signalProblem('reopened', { input: {} }), /records no outcome/); // no event on the run: fail closed
 });
 
 test('an approved record_outcome_signal ends an approved level (S4)', async () => {
@@ -266,6 +284,6 @@ test('an approved record_outcome_signal ends an approved level (S4)', async () =
   const tools = makeTools({ jira: null, route, store });
   await tools.proposeLevelChange.run({ agentId: 'bot', workType: 'migration', level: 'Supervised', reason: 'x' }, ctx({ approvedBy: 'lead-1' }));
   assert.equal((await store.record('bot', 'migration')).level, 'Supervised');
-  await tools.recordOutcomeSignal.run({ agentId: 'bot', workType: 'migration', type: 'reopened', workItem: 'TNR-1', evidence: 'x' }, ctx({ approvedBy: 'lead-1', idempotencyKey: 'r2:c1', input: { issueKey: 'TNR-1', agentId: 'bot', workType: 'migration', eventAt: '2026-11-14T00:00:00Z' } }));
+  await tools.recordOutcomeSignal.run({ agentId: 'bot', workType: 'migration', type: 'reopened', workItem: 'TNR-1', evidence: 'x' }, ctx({ approvedBy: 'lead-1', idempotencyKey: 'r2:c1', input: { issueKey: 'TNR-1', agentId: 'bot', agentName: 'Bot', workType: 'migration', event: 'reopened', eventAt: '2026-11-14T00:00:00Z' } }));
   assert.equal((await store.record('bot', 'migration')).level, 'Probation');
 });

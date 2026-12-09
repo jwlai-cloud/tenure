@@ -14,7 +14,7 @@ The second open question was whether thresholds (minimum samples, Probation belo
 
 ## Decision
 
-- **A completion counts only once it has stood for 14 days** with no `reopened` or `taken_over` signal for the same work item after it. Until then it is *pending*. After such a failure it is *void*, and only the failure counts.
+- **A completion counts only once it has stood for 14 days** with no `reopened`, `taken_over` or `reopen_unreviewed` signal for the same work item after it. (`reopen_unreviewed`, added 10 Dec 2026: a reopen Tenure could not review. It has no weight: it voids the completion but is no penalty.) Until then it is *pending*. After such a failure it is *void*, and only the failure counts.
 - A reopen or take-over signal is dated at the event, not at the lead's approval, so work the agent re-finished meanwhile is not voided by it.
 - A lead-approved level (ADR 0008) is not ended by a completion until that completion counts.
 - Other failures on the same key (changes requested, build failed) count as failures but do not void the completion.
