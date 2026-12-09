@@ -106,8 +106,8 @@ async function onAssigned(issueId) {
     [`Finishing this work item: ${d.decision.replace('_', ' ')}. ${d.reason}`],
     ...(blocksDone(rec.level, workType) ? [['The Tenure gate will block moving this work item to Done while it stays assigned to this agent.']] : []),
   ];
-  // The test agent's own work happens in Jira's agent run (Rovo). Tenure only acts on the rule:
-  // finish the work item when allowed, otherwise leave it for a person (ADR 0007).
+  // The test agent does no real work: Tenure simulates its run by the rule, finishing the work item when
+  // allowed, otherwise leaving it for a person (ADR 0007). The comment says so ("simulated run").
   if (isTestAgent) paras.push([await finishTestAgentWork(issue, d)]);
   await addComment(asApp(), issue.id, paras);
 }
@@ -194,13 +194,13 @@ async function finishTestAgentWork(issue, d) {
   try {
     if (d.decision === 'allowed') {
       const to = await transitionTo(issue.id, 'done');
-      outcome = to ? `${TEST_AGENT_NAME} finished it and moved it to ${to}.` : `${TEST_AGENT_NAME} found no transition to Done from here.`;
+      outcome = to ? `${TEST_AGENT_NAME} finished it and moved it to ${to} (simulated run).` : `${TEST_AGENT_NAME} found no transition to Done from here (simulated run).`;
     } else if (issue.statusCategory === 'done') {
       // Never move a finished item back: our own move would read as a reopen against the agent.
-      outcome = `${TEST_AGENT_NAME} left it as it is (already ${issue.status}).`;
+      outcome = `${TEST_AGENT_NAME} left it as it is (already ${issue.status}; simulated run).`;
     } else {
       const to = await transitionTo(issue.id, 'indeterminate');
-      outcome = `${TEST_AGENT_NAME} ${to ? `moved it to ${to} and ` : ''}left it for a person to review and close.`;
+      outcome = `${TEST_AGENT_NAME} ${to ? `moved it to ${to} and ` : ''}left it for a person to review and close (simulated run).`;
     }
   } catch (e) {
     outcome = `${TEST_AGENT_NAME} tried to move it, but Jira refused: ${e.message.slice(0, 300)}`;
