@@ -38,7 +38,7 @@ function fakeStore(seed = {}) {
 }
 
 const route = (strings, ...vals) => strings.reduce((out, s, i) => out + s + (vals[i] ?? ''), '');
-const ctx = (extra = {}) => ({ runId: 'r1', callId: 'c1', input: { issueKey: 'TNR-1', agentId: 'bot', workType: 'migration' }, idempotencyKey: 'r1:c1', cite: (id) => `c1:${id}`, asApp: () => 'app', log() {}, ...extra });
+const ctx = (extra = {}) => ({ runId: 'r1', callId: 'c1', input: { issueKey: 'TNR-1', agentId: 'bot', workType: 'migration', event: 'reopened' }, idempotencyKey: 'r1:c1', cite: (id) => `c1:${id}`, asApp: () => 'app', log() {}, ...extra });
 const sig = (type, i, issueKey) => ({ type, issueKey, at: `2026-11-0${i}T00:00:00Z` });
 const probation = { 'bot:migration': { agentId: 'bot', agentName: 'Bot', workType: 'migration', signals: [sig('completed', 1, 'T-1'), sig('reverted', 2, 'T-2'), sig('completed', 3, 'T-3'), sig('reverted', 4, 'T-4'), sig('completed', 5, 'T-5')] } };
 
@@ -181,7 +181,7 @@ test('write tools refuse another agent, work type or work item', async () => {
 test('an outcome signal is dated at the event, not at the approval', async () => {
   const store = fakeStore(probation);
   const tools = makeTools({ jira: null, route, store });
-  const c = ctx({ input: { issueKey: 'TNR-1', agentId: 'bot', workType: 'migration', eventAt: '2026-11-10T08:00:00Z' } });
+  const c = ctx({ input: { issueKey: 'TNR-1', agentId: 'bot', workType: 'migration', event: 'reopened', eventAt: '2026-11-10T08:00:00Z' } });
   await tools.recordOutcomeSignal.run({ agentId: 'bot', workType: 'migration', type: 'reopened', workItem: 'TNR-1', evidence: 'x' }, c);
   assert.equal(store.recs['bot:migration'].signals.at(-1).at, '2026-11-10T08:00:00Z');
 });
@@ -276,5 +276,5 @@ test('record_outcome_signal: only the run\'s own event type, and the name from t
   store.record = async () => ({ level: 'Probation', samples: 6, signals: [] });
   await tool.run({ agentId: 'bot', agentName: 'Totally Someone Else', workType: 'migration', type: 'reopened', workItem: 'TNR-1', evidence: 'x' }, c);
   assert.equal(stored.agentName, 'Bot');
-  assert.equal(signalProblem('reopened', { input: {} }), undefined); // no event on the run: any allowed type
+  assert.match(signalProblem('reopened', { input: {} }), /records no outcome/); // no event on the run: fail closed
 });

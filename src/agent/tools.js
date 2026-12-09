@@ -55,7 +55,8 @@ export const SIGNAL_TYPES = ['reopened', 'taken_over'];
 export function signalProblem(type, ctx) {
   if (!SIGNAL_TYPES.includes(type)) return `type must be one of ${SIGNAL_TYPES.join(', ')}.`;
   const event = ctx.input?.event;
-  if (event && type !== event) return `type must be this run's event (${event}).`;
+  if (!event) return 'this run reviews no reopen or take-over, so it records no outcome.';
+  if (type !== event) return `type must be this run's event (${event}).`;
   return undefined;
 }
 function sameTarget(args, ctx) {
