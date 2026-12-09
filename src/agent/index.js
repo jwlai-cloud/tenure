@@ -12,6 +12,7 @@ import { briefConfig, briefGoal } from './briefer.js';
 import { jira } from '../atlassian.js';
 import * as store from '../store.js';
 import { fallbackFor } from '../lib/fallback.js';
+import { UNREVIEWED_REOPEN } from '../lib/score.js';
 import { addComment } from '../atlassian.js';
 import { waitingForQueue, needsFallbackCheck } from '../lib/agent.js';
 import { claimViews, failureOnly } from '../lib/brief.js';
@@ -157,7 +158,7 @@ export async function runBelongsTo(issueKey, runId) {
   return Boolean(await kvs.get(runKey(issueKey, runId))) || ((await kvs.get(`reviews:${issueKey}`)) ?? []).includes(runId);
 }
 
-// After each step: a review that ended without an answer falls back to the plain rule (#8).
+// After each step: a review that ended without an answer gets a comment and records no penalty (#8, S5).
 // The once-only key is released if the work fails, and the error is rethrown so the queue retries.
 // A retried signal is a no-op: addSignal dedupes the same type, item and time.
 export async function afterStep(runId) {
@@ -175,9 +176,8 @@ export async function afterStep(runId) {
   }
   try {
     const i = run.input;
-    if (f.signal) {
-      await store.addSignal({ agentId: i.agentId, agentName: i.agentName, workType: i.workType, type: 'reopened', issueKey: i.issueKey, note: `Recorded by rule: ${run.reason ?? 'review ended early'}`, ...(i.eventAt ? { at: i.eventAt } : {}) });
-    }
+    // No penalty without a review (S5), but the reopened work stops counting as a clean completion.
+    if (f.voidCompletion) await store.addSignal({ agentId: i.agentId, agentName: i.agentName, workType: i.workType, type: UNREVIEWED_REOPEN, issueKey: i.issueKey, note: 'Reopened; not reviewed', ...(i.eventAt ? { at: i.eventAt } : {}) });
     await addComment(api.asApp(), i.issueKey, [[f.comment]]);
   } catch (e) {
     await kvs.delete(key).catch(() => {});
@@ -196,7 +196,7 @@ export async function sweepAll() {
       console.error(`sweep ${name} failed: ${e.message}`);
     }
   }
-  // A review the sweep failed (queue down, step timing out) gets the rule fallback, like one that
+  // A review the sweep failed (queue down, step timing out) gets the same fallback as one that
   // failed in a step. afterStep is idempotent, so runs it already handled are skipped.
   try {
     for (const run of await reviewer.list({ limit: 20 })) {

@@ -82,3 +82,9 @@ export function adfText(node) {
   const inner = (node.content ?? []).map(adfText).join(node.type === 'doc' ? '\n' : '');
   return ['paragraph', 'heading', 'listItem'].includes(node.type) ? `${inner}\n` : inner;
 }
+
+// Site-wide changes (Load demo data, Bitbucket setup) are for Jira admins only. Checked as the user.
+export async function assertJiraAdmin(message) {
+  const perms = await jira(asUser(), route`/rest/api/3/mypermissions?permissions=ADMINISTER`);
+  if (!perms?.permissions?.ADMINISTER?.havePermission) throw new Error(message);
+}

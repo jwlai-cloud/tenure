@@ -1,6 +1,6 @@
 // The ledger (ADR 0003, changed by ADR 0006): plain Forge KVS keys, Jira side only.
 // One key per agent + work type holds that pair's signals; one key lists all pairs.
-import { kvs } from '@forge/kvs';
+import { kvs, WhereConditions } from '@forge/kvs';
 import { score, effectiveLevel } from './lib/score.js';
 
 const pairKey = (agentId, workType) => `led:${agentId}:${workType}`;
@@ -46,10 +46,20 @@ export async function allRecords() {
   return Promise.all(pairs.map((p) => record(p.agentId, p.workType)));
 }
 
-export async function clearAgent(agentId) {
-  const pairs = (await kvs.get('pairs')) ?? [];
-  for (const p of pairs.filter((x) => x.agentId === agentId)) await kvs.delete(pairKey(p.agentId, p.workType));
-  await kvs.set('pairs', pairs.filter((x) => x.agentId !== agentId));
+// Removes an agent's records and any lead-approved levels on them, so "Load demo data" starts clean (S7).
+export async function clearAgent(agentId, store = kvs) {
+  const pairs = (await store.get('pairs')) ?? [];
+  for (const p of pairs.filter((x) => x.agentId === agentId)) await store.delete(pairKey(p.agentId, p.workType));
+  // Approved levels can exist on a work type with no signals (not in `pairs`), so find them by prefix.
+  let cursor;
+  do {
+    let q = store.query().where('key', WhereConditions.beginsWith(overrideKey(agentId, ''))).limit(100);
+    if (cursor) q = q.cursor(cursor);
+    const page = await q.getMany();
+    for (const r of page.results ?? []) await store.delete(r.key);
+    cursor = page.nextCursor;
+  } while (cursor);
+  await store.set('pairs', pairs.filter((x) => x.agentId !== agentId));
 }
 
 export const getDoneAt = (issueId) => kvs.get(`done:${issueId}`);
