@@ -41,6 +41,11 @@ You need a Jira Cloud site with Rovo and Jira admin rights (for the demo project
    - Click **Approve**. **Expect:** the timeline shows who approved, the change and the read-back, e.g. "1 reopened of 8 docs outcomes. Supervised." The docs level drops from Trusted to Supervised.
 8. **Ask the agent in Rovo Chat.** Pick **Tenure Test Agent** and ask "May you run the migration for TNR-1? Check your autonomy first." Use your migration work item's key.
    - **Expect:** it answers that it may not, quoting Probation, and offers a draft for a person to review.
+9. **Ask Tenure from an outside agent over MCP (optional).** Tenure's MCP tools are off by default, even on sites with Rovo.
+   - An org admin turns them on in the app's settings: **Admin → Apps → Connected apps → Tenure → Expose tools via external MCP endpoint**.
+   - Add the endpoint to your MCP client and sign in when asked. The config for Claude Code is under "For outside agents" below.
+   - Ask your agent to call Tenure's `check_autonomy` tool (listed as `check-autonomy`, with a suffix such as `_development` on a non-production install) for the migration work item, with `agentName` "Claude Code" and action `merge`.
+   - **Expect:** `require_review`, "Supervised on migration work: a human must approve before you merge." Claude Code has no migration history, so it starts Supervised.
 
 ### What runs where
 
@@ -62,7 +67,7 @@ Bitbucket can't block a merge from Tenure without a second app, so at merge time
 
 Tenure's tools are exposed over MCP at `https://mcp.atlassian.com/forge/47403e71-6558-40da-96bb-0002c29131d5`: `get_mission_brief`, `check_autonomy`, `report_run`, plus the reviewer's read tools `get_work_item_history` and `get_work_item_comments`. Every call runs with the signed-in user's Jira permissions.
 
-1. A site admin turns on the tools: Atlassian Administration → Apps → Sites → your site → Connected apps → Tenure → expose tools via the external MCP endpoint. This is off by default and in Preview.
+1. An org admin turns on the MCP tools in the app's settings: Admin → Apps → Connected apps → Tenure → expose tools via the external MCP endpoint. This is off by default and in Preview.
 2. Add the endpoint to your MCP client and sign in when asked. For Claude Code, in `.mcp.json` at your project root:
 
    ```json
