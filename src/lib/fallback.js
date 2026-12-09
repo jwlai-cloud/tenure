@@ -18,7 +18,7 @@ export function fallbackFor(run, verdict = null) {
 export function notRecorded(event, why, verdict = null) {
   const what = event === 'taken_over' ? 'take-over' : 'reopen';
   const found = verdict ? ` Before it stopped, the reviewer's verdict was ${verdict}, but no person approved a signal.` : '';
-  return `Tenure could not finish reviewing this ${what} (${why}). Nothing was recorded against the agent: a penalty needs a review a person approves.${found}`;
+  return `Tenure could not finish reviewing this ${what} (${why}). Nothing was recorded against the agent: a penalty needs a review a person approves. The reopened work no longer counts as a clean completion.${found}`;
 }
 
 // REVIEWER_DAILY_CAP: a whole number of model calls per day, 0 or more. Anything else: the default.

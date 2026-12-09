@@ -3,7 +3,7 @@
 // so it all shares one Forge storage (ADR 0006).
 import { asApp, route, jira, getIssue, getUser, addComment } from './atlassian.js';
 import { addSignal, record, allRecords, getDoneAt, setDoneAt, setRun, getRun, getMeta, setMeta } from './store.js';
-import { workTypeOf, decide, blocksDone, summary, isReopen } from './lib/score.js';
+import { workTypeOf, decide, blocksDone, summary, isReopen, UNREVIEWED_REOPEN } from './lib/score.js';
 import { notRecorded } from './lib/fallback.js';
 import { pastAssignees, riskyTypes } from './lib/gate.js';
 import { pickAgent, nameId } from './lib/agent.js';
@@ -133,6 +133,7 @@ async function onStatus(issueId) {
       started = await startReview({ issueKey: issue.key, agentId: done.agentId, agentName: done.agentName, workType: done.workType, event: 'reopened', eventAt: now }, `reopened:${done.at}`);
     } catch (e) {
       console.warn(`review could not start for ${issue.key}, recording nothing: ${e.message}`);
+      await addSignal({ agentId: done.agentId, agentName: done.agentName, workType: done.workType, type: UNREVIEWED_REOPEN, issueKey: issue.key, note: 'Reopened; not reviewed', at: now });
       await addComment(asApp(), issue.id, [[notRecorded('reopened', 'the review could not start')]]);
       return;
     }
