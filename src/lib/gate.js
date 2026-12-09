@@ -39,3 +39,10 @@ export function lastAssigneeChange(changelogValues = []) {
   }
   return null;
 }
+
+// Every account that was ever assignee in these changelog pages (from or to), oldest first, no repeats.
+// The gate checks all of them, so a chain like Probation agent -> other agent -> nobody can't skip the block.
+export function pastAssignees(changelogValues = []) {
+  const ids = changelogValues.flatMap((h) => (h.items ?? []).filter((i) => (i.fieldId ?? i.field) === 'assignee').flatMap((i) => [i.from, i.to]));
+  return [...new Set(ids.filter(Boolean))];
+}

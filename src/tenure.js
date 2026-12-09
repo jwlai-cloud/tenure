@@ -4,7 +4,7 @@
 import { asApp, route, jira, getIssue, getUser, addComment } from './atlassian.js';
 import { addSignal, record, allRecords, getDoneAt, setDoneAt, setRun, getRun, getMeta, setMeta } from './store.js';
 import { workTypeOf, decide, blocksDone, summary, isReopen, isRisky } from './lib/score.js';
-import { lastAssigneeChange } from './lib/gate.js';
+import { pastAssignees } from './lib/gate.js';
 import { pickAgent, nameId } from './lib/agent.js';
 import { startReview, startBrief } from './agent/index.js';
 
@@ -236,9 +236,9 @@ export async function validate({ issue, transition }) {
     // Moving the work off a Probation agent to nobody, or to another agent, must not open the gate.
     const toPerson = full.assignee && full.assignee.accountType === 'atlassian' && !full.assignee.isAgent;
     if (toPerson || !isRisky(workType)) return { result: true };
-    const handoff = lastAssigneeChange((await lastChangelogPage(full.key)).values);
-    if (handoff?.from && handoff.from !== full.assignee?.accountId) {
-      const prev = await record(handoff.from, workType);
+    for (const id of pastAssignees(await allChangelog(full.key))) {
+      if (id === full.assignee?.accountId) continue;
+      const prev = await record(id, workType);
       if (blocksDone(prev.level, workType)) {
         const name = prev.agentName ?? 'the previous agent';
         return {
@@ -255,11 +255,16 @@ export async function validate({ issue, transition }) {
   }
 }
 
-// The newest page of an issue's changelog (pages come oldest first).
-async function lastChangelogPage(key) {
-  let page = await jira(asApp(), route`/rest/api/3/issue/${key}/changelog?maxResults=100`);
-  if (page.isLast === false && page.total > 100) page = await jira(asApp(), route`/rest/api/3/issue/${key}/changelog?maxResults=100&startAt=${page.total - 100}`);
-  return page;
+// The whole changelog of an issue. ponytail: up to 10 pages (1000 changes); longer throws, and the gate fails open like any error.
+async function allChangelog(key) {
+  const values = [];
+  for (let startAt = 0, i = 0; i < 10; i++) {
+    const page = await jira(asApp(), route`/rest/api/3/issue/${key}/changelog?maxResults=100&startAt=${startAt}`);
+    values.push(...(page.values ?? []));
+    if (page.isLast !== false || !(page.values ?? []).length) return values;
+    startAt += page.values.length;
+  }
+  throw new Error(`changelog of ${key} is longer than 1000 changes`);
 }
 
 // ---------- MCP tools (rovo:mcp + rovo:agent actions, ADR 0004) ----------

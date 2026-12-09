@@ -48,3 +48,13 @@ test('lastAssigneeChange: the newest assignee change, from and to account IDs (S
   assert.equal(lastAssigneeChange([{ items: [{ fieldId: 'status' }] }]), null);
   assert.equal(lastAssigneeChange(), null);
 });
+
+import { pastAssignees } from './gate.js';
+test('pastAssignees: every account ever assigned, so a chain through another agent is still checked (S1)', () => {
+  const values = [
+    { items: [{ fieldId: 'assignee', from: null, to: 'probation-agent' }] },
+    { items: [{ fieldId: 'assignee', from: 'probation-agent', to: 'other-agent' }] },
+    { items: [{ field: 'assignee', from: 'other-agent', to: null }] },
+  ];
+  assert.deepEqual(pastAssignees(values), ['probation-agent', 'other-agent']);
+});
