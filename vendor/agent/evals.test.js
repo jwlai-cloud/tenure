@@ -508,3 +508,15 @@ test('fixture prechecks: bad entries throw before any model call', async () => {
   const plain = { ...notify, name: 'plain', precheck: undefined };
   await assert.rejects(runScenario({ ...notifyCfg, tools: [notify, plain] }, notifyScenario({ prechecks: { plain: 'x' } })), /that tool has no precheck/);
 });
+
+test('live evals: a failing scenario logs no answer or failure text, and the wrapper\'s token-limit reason counts as one', async () => {
+  const { safeReason } = await import('../llm/index.js');
+  assert.equal(isTokenLimit(safeReason(new Error('reached its limit of 500000 tokens'))), true);
+  const logs = [];
+  const { h, queue, req } = handlers(async () => say(JSON.stringify({ summary: 'Ann Lee owns PROJ-7', claims: [{ text: 'Ann Lee owns PROJ-7', cites: [] }] })), { log: (l) => logs.push(l) });
+  await h.trigger(req({ scenario: 0, start: 'abc123' }));
+  await h.consumer(queue.jobs.shift());
+  assert.deepEqual(await h.trigger(req({ scenario: 0 })), { outputKey: 'fail' });
+  assert.ok(!JSON.stringify(logs).includes('Ann Lee'));
+  assert.ok(logs.some((l) => typeof l.failures === 'number'));
+});

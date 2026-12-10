@@ -336,7 +336,7 @@ test('run start retries a failed queue push with backoff and logs each failure',
   assert.equal((await agent.get(r.runId)).status, 'done');
   const fails = logs.filter((l) => l.msg?.startsWith('queue push failed'));
   assert.deepEqual(fails.map((l) => l.attempt), [1, 2]);
-  assert.deepEqual(fails[0], { agent: 'push', runId: r.runId, msg: 'queue push failed; retrying in 0 ms', attempt: 1, error: 'InternalServerError', message: '400 Bad Request', errorCode: 'BAD_REQUEST', details: 'payload invalid' });
+  assert.deepEqual(fails[0], { agent: 'push', runId: r.runId, msg: 'queue push failed; retrying in 0 ms', attempt: 1, errorType: 'InternalServerError', errorCode: 'BAD_REQUEST' }); // no message or details text
 });
 
 async function waitsFor(run) {
@@ -593,4 +593,20 @@ test('logs carry no account IDs, names or model/tool text: approve, cancel, fail
   assert.ok(lines.some((l) => l.includes('"reason":"error (see the run record)"')));
   for (const l of lines) assert.ok(!/712020|Ann Lee|payroll/.test(l), `log line leaks: ${l}`);
   assert.match((await agent.get(runId)).reason, /model echoed/); // the run record keeps the detail
+});
+
+test('ctx.log keeps tokens and numbers, drops free text, and cannot overwrite the tags', async () => {
+  const lines = [];
+  const t = { name: 't', description: '', effect: 'read', schema: { type: 'object' }, run: async (_, ctx) => { ctx.log('fetched issue', { key: 'PROJ-7', count: 3, ok: true, who: 'Ann Lee', runId: 'fake' }); ctx.log('Assigned to Ann Lee', 'raw string'); return 'ok'; } };
+  const kvs = memoryKvs(); const queue = memoryQueue();
+  const agent = createAgent({ name: 'cl', chat: scriptedChat([callTools(['t', {}]), say('ok')]), kvs, queue, api: {}, tools: [t], system: 's', log: (l) => lines.push(l) });
+  const { runId } = await agent.start({ goal: 'g' });
+  await drain(agent, queue);
+  const mine = lines.filter((l) => l.callId === 'c1' && 'msg' in l);
+  assert.equal(mine[0].key, 'PROJ-7');
+  assert.equal(mine[0].count, 3);
+  assert.equal(mine[0].who, '[dropped: not a short token]');
+  assert.equal(mine[0].runId, runId); // tag not overwritten
+  assert.equal(mine[0].msg, 'tool log'); // 'fetched issue' has a space: not a token
+  assert.ok(!JSON.stringify(lines).includes('Ann Lee'));
 });

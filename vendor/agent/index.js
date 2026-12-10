@@ -214,6 +214,22 @@ export function ground(text, validCites) {
 // (which may echo work item text, names or account IDs) or "cancelled by <accountId>". Logs get only the
 // runtime's own fixed reasons; the full reason stays in the run record and the trace.
 const SAFE_REASONS = /^(step budget of \d+ model calls used|token budget of \d+ used|daily cap of \d+ model calls reached|run history too large|answer cut at the output token limit|step keeps timing out: pushed \d+ times by sweep\(\) without progress|waiting for the queue; sweep\(\) will push it again)$/;
+// ctx.log is for tools' own log lines. Only numbers, booleans and short token-like strings (keys, IDs of runs or
+// tools, states) pass; free text is dropped, since it may hold names or work item text. Tag fields can't be
+// overwritten.
+const safeToken = (v) => (typeof v === 'string' && /^[\w.:/-]{1,64}$/.test(v) ? v : undefined);
+const safeLogData = (data) => {
+  const out = {};
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return out;
+  for (const [k, v] of Object.entries(data).slice(0, 20)) {
+    if (!/^[A-Za-z_]\w{0,39}$/.test(k)) continue;
+    if (typeof v === 'number' || typeof v === 'boolean') out[k] = v;
+    else if (safeToken(v) !== undefined) out[k] = v;
+    else out[k] = '[dropped: not a short token]';
+  }
+  return out;
+};
+
 export const logReason = (reason) => {
   if (reason === undefined || reason === null) return undefined;
   const r = String(reason);
@@ -353,7 +369,7 @@ export function createAgent({
         (call.cites ??= []).push(token);
         return token;
       },
-      log: (msg, data) => log({ agent: name, runId: run.id, callId: call.callId, msg, ...data }),
+      log: (msg, data) => log({ ...safeLogData(data), msg: safeToken(msg) ?? 'tool log', agent: name, runId: run.id, callId: call.callId }),
     };
   }
 
@@ -592,7 +608,7 @@ export function createAgent({
       await save(run, [{ role: 'user', content: goal }]);
       // If every try fails, the run stays queued (not failed), and sweep() pushes it again later, so a run
       // started by a webhook or trigger isn't lost. @forge/events keeps only the body's message, code and details.
-      const detail = (e) => ({ error: e?.name, message: excerpt(e?.message), errorCode: e?.errorCode, details: excerpt(e?.details) });
+      const detail = (e) => ({ errorType: e?.name ?? 'Error', errorCode: e?.errorCode }); // no message or details text in logs
       for (let attempt = 0; ; attempt++) {
         try {
           await enqueue(run);
@@ -755,7 +771,7 @@ export function createAgent({
           // Count the push without touching updatedAt, so the run stays visibly stale until a step moves it.
           await kvs.set(K.run(id), { ...r, sweeps: (r.sweeps ?? 0) + 1 });
           await enqueue(r).then(() => { pushed += 1; log({ agent: name, runId: id, msg: 'sweep pushed a stuck run', status: r.status, step: r.step, sweeps: (r.sweeps ?? 0) + 1 }); })
-            .catch((e) => log({ agent: name, runId: id, msg: 'sweep push failed', error: excerpt(e?.message) }));
+            .catch((e) => log({ agent: name, runId: id, msg: 'sweep push failed', errorType: e?.name ?? 'Error', errorCode: e?.errorCode }));
         }
       } while (cursor);
       return { pushed, failed };
