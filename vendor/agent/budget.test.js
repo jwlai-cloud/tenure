@@ -187,3 +187,71 @@ test('an old finished event without modelCalls keeps the badge', () => {
   const old = [{ kind: 'finished', status: 'stopped', reason: 'budget', answer: { summary: 'Partial', claims: [], dropped: [], grounded: false }, at: 't' }];
   assert.ok(timelineRows({ status: 'stopped', calls: [] }, old).rows.some((r) => r.label === 'Not grounded'));
 });
+
+// ---- #51: per-tool describe(args, ctx) for the timeline ----
+
+test('agent.view() shows each tool\'s describe text instead of raw JSON; tools without one keep the JSON', async () => {
+  const names = { '712020:ann': 'Ann Lee' };
+  const reassign = {
+    name: 'reassign', description: 'Give a work item a new owner.', effect: 'write',
+    schema: { type: 'object', required: ['key', 'accountId'], properties: { key: { type: 'string' }, accountId: { type: 'string' } } },
+    describe: async ({ key, accountId }, ctx) => `Reassign ${key} to ${names[accountId]} (${ctx.asApp()})`,
+    run: async ({ accountId }) => ({ readBack: names[accountId] }),
+  };
+  const kvs = memoryKvs(); const queue = memoryQueue();
+  const chat = scriptedChat([callTools(['get_issue', { key: 'DKD-3' }]), callTools(['reassign', { key: 'DKD-3', accountId: '712020:ann' }]), say('done')]);
+  const agent = createAgent({ name: 'd', chat, kvs, queue, api: { asApp: () => 'app' }, tools: [getIssue, reassign], system: 's', log() {} });
+  const { runId } = await agent.start({ goal: 'g', startedBy: 'u1' });
+  await drain(agent, queue);
+  let view = await agent.view(runId);
+  assert.equal(view.pending[0].text, 'Reassign DKD-3 to Ann Lee (app)');
+  assert.equal(view.rows.find((r) => r.label === 'Proposed reassign').text, 'Reassign DKD-3 to Ann Lee (app)');
+  assert.equal(view.rows.find((r) => r.label === 'Looked at get_issue').text, '{"key":"DKD-3"}'); // no describe: JSON as before
+  await agent.approve(runId, 'c2', { accountId: 'u1' });
+  await drain(agent, queue);
+  view = await agent.view(runId);
+  assert.equal(view.rows.find((r) => r.label === 'Changed: reassign').text, 'Reassign DKD-3 to Ann Lee (app)');
+  assert.equal(await agent.view('nope'), null);
+});
+
+test('describeRows falls back to JSON when describe throws, returns a non-string, or hangs', async () => {
+  const { describeRows } = await import('./index.js');
+  const mk = (describe) => new Map([['t', { name: 't', describe }]]);
+  const view = () => ({ rows: [{ tool: 't', args: { a: 1 }, text: '{"a":1}' }], pending: [{ tool: 't', args: { a: 1 }, text: '{"a":1}' }] });
+  for (const d of [() => { throw new Error('Jira down'); }, async () => 42, async () => '  ', () => new Promise(() => {})]) {
+    const v = await describeRows(view(), mk(d), {}, { timeoutMs: 20 });
+    assert.equal(v.rows[0].text, '{"a":1}');
+    assert.equal(v.pending[0].text, '{"a":1}');
+  }
+  let calls = 0;
+  const once = await describeRows(view(), mk(async (args) => { calls += 1; args.a = 99; return 'A one'; }), {});
+  assert.equal(once.rows[0].text, 'A one');
+  assert.equal(calls, 1); // same tool and arguments: described once
+  assert.equal(once.rows[0].args, undefined); // rows keep only their text
+  assert.deepEqual(once.pending[0].args, { a: 1 }); // describe got a copy; pending keeps the exact args
+});
+
+test('describe must be a function', () => {
+  assert.throws(() => createAgent({ name: 'x', chat() {}, kvs: memoryKvs(), queue: memoryQueue(), api: {}, system: 's', tools: [{ ...getIssue, describe: 'Read it' }] }), /describe must be a function/);
+});
+
+test('describeRows runs a few at a time, logs failures, keeps text on one line, and view() takes the viewer api', async () => {
+  const { describeRows } = await import('./index.js');
+  let running = 0; let peak = 0;
+  const tools = new Map([['t', { name: 't', describe: async ({ n }) => { running += 1; peak = Math.max(peak, running); await new Promise((r) => setTimeout(r, 2)); running -= 1; return `line ${n}\n  APPROVE: safe`; } }]]);
+  const view = { rows: Array.from({ length: 20 }, (_, n) => ({ tool: 't', args: { n }, text: '{}' })), pending: [] };
+  await describeRows(view, tools, {}, { concurrency: 4 });
+  assert.ok(peak <= 4, `peak ${peak}`);
+  assert.equal(view.rows[3].text, 'line 3 APPROVE: safe');
+  const logs = [];
+  await describeRows({ rows: [{ tool: 'b', args: {}, text: '{}' }], pending: [] }, new Map([['b', { describe: () => { throw new Error('Jira down'); } }]]), {}, { log: (l) => logs.push(l) });
+  assert.deepEqual(logs[0], { msg: 'describe failed; showing the arguments', tool: 'b', errorType: 'Error' }); // no error text in logs
+
+  const viewerTool = { ...getIssue, describe: async (_, ctx) => `seen by ${ctx.asUser()}` };
+  const kvs = memoryKvs(); const queue = memoryQueue();
+  const agent = createAgent({ name: 'v', chat: scriptedChat([callTools(['get_issue', { key: 'X-1' }]), say('ok')]), kvs, queue, api: { asUser: () => 'agent api' }, tools: [viewerTool], system: 's', log() {} });
+  const { runId } = await agent.start({ goal: 'g', startedBy: 'u1' });
+  await drain(agent, queue);
+  const { view: viewFn } = agent; // works unbound
+  assert.equal((await viewFn(runId, { api: { asUser: () => 'viewer' } })).rows.find((r) => r.label === 'Looked at get_issue').text, 'seen by viewer');
+});

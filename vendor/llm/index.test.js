@@ -49,7 +49,7 @@ test('non-JSON output, thrown errors and timeouts fall back', async () => {
   };
   const r = await createLlm({ chat: boom, store: memStore() })(base);
   assert.equal(r.source, 'fallback');
-  assert.match(r.reason, /rate limited/);
+  assert.equal(r.reason, 'model call failed'); // no raw error text: it can echo content
   const slow = () => new Promise((res) => setTimeout(() => res({}), 200));
   const t = await createLlm({ chat: slow, store: memStore() })({ ...base, timeoutMs: 10 });
   assert.match(t.reason, /timed out/);
@@ -119,5 +119,21 @@ test('createLlm falls back instead of throwing when the cap store is down', asyn
   const store = { get: async (k) => { if (k.startsWith('llm:cap')) throw new Error('kvs down'); }, set: async () => {} };
   const r = await createLlm({ chat: reply('{"n":1}'), store })(base);
   assert.equal(r.source, 'fallback');
-  assert.match(r.reason, /storage error: kvs down/);
+  assert.equal(r.reason, 'storage error');
+});
+
+// ---- no personal data in logs (Marketplace security requirement 6) ----
+import { safeReason } from './index.js';
+
+test('fallback reasons never carry model output, validation text or response bodies', async () => {
+  const leaky = 'Ann Lee (712020:abc) reassigned PROJ-7 "Payroll export"';
+  const badJson = await createLlm({ chat: reply(`{"n": ${leaky}}`), store: memStore() })(base);
+  assert.equal(badJson.reason, 'model output is not valid JSON');
+  const invalid = await createLlm({ chat: reply('{"n": "x"}'), store: memStore() })({ ...base, validate: () => { throw new Error(`bad field near ${leaky}`); } });
+  assert.equal(invalid.reason, 'model output failed validation');
+  const api = await createLlm({ chat: async () => { throw Object.assign(new Error(leaky), { context: { status: 400, responseText: leaky } }); }, store: memStore() })(base);
+  assert.equal(api.reason, 'model call failed (HTTP 400)');
+  for (const r of [badJson, invalid, api]) assert.ok(!r.reason.includes('712020') && !r.reason.includes('Ann'));
+  assert.equal(safeReason(new Error('reached its limit of 500000 tokens for model x')), 'model token limit reached');
+  assert.throws(() => parseJson(`{${leaky}}`), (e) => e.message === 'model output is not valid JSON');
 });

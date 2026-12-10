@@ -570,3 +570,27 @@ test('a precheck cannot change the arguments a person approves', async () => {
   await drain(agent, queue);
   assert.deepEqual(ran, [{ key: 'HR-1', owner: 'bob' }]);
 });
+
+// ---- no personal data in logs (Marketplace security requirement 6) ----
+
+test('logs carry no account IDs, names or model/tool text: approve, cancel, failures, prechecks', async () => {
+  const lines = [];
+  const leak = 'Ann Lee 712020:secret PROJ-7 payroll';
+  const write = { name: 'w', description: '', effect: 'write', schema: { type: 'object' }, precheck: async () => `refused for ${leak}`, run: async () => 'ok' };
+  const write2 = { name: 'w2', description: '', effect: 'write', schema: { type: 'object' }, run: async () => 'ok' };
+  const chat = scriptedChat([callTools(['w', {}], ['w2', {}]), () => { throw new Error(`model echoed ${leak}`); }]);
+  const kvs = memoryKvs(); const queue = memoryQueue();
+  const agent = createAgent({ name: 'pii', chat, kvs, queue, api: {}, tools: [write, write2], system: 's', log: (l) => lines.push(JSON.stringify(l)), canApprove: () => true });
+  const { runId } = await agent.start({ goal: 'g', startedBy: '712020:secret' });
+  await drain(agent, queue);
+  await agent.approve(runId, 'c2', { accountId: '712020:secret' });
+  await drain(agent, queue);
+  const r2 = await agent.start({ goal: 'g', startedBy: '712020:secret' });
+  await agent.cancel(r2.runId, { accountId: '712020:secret' });
+  await drain(agent, queue);
+  assert.ok(lines.some((l) => l.includes('"approved":true')));
+  assert.ok(lines.some((l) => l.includes('"reason":"cancelled"')));
+  assert.ok(lines.some((l) => l.includes('"reason":"error (see the run record)"')));
+  for (const l of lines) assert.ok(!/712020|Ann Lee|payroll/.test(l), `log line leaks: ${l}`);
+  assert.match((await agent.get(runId)).reason, /model echoed/); // the run record keeps the detail
+});

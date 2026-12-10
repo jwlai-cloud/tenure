@@ -195,12 +195,11 @@ export function liveEvalHandlers({ agentConfig, scenarios, chat, kvs, queue, che
         const failures = [...out.failures, ...extra];
         const pass = failures.length === 0;
         const limited = !pass && (isTokenLimit(run.reason) || failures.some(isTokenLimit));
-        const { summary, claims, dropped } = run.answer ?? {};
         result = { state: limited ? 'notrun' : pass ? 'pass' : 'fail', name, failures, reason: run.reason, answer: run.answer, usage: run.usage, costUsd: run.costUsd, recording };
-        log({ eval: name, state: result.state, failures, ...(!pass && { reason: run.reason, answer: { summary, claims, dropped } }) });
+        log({ eval: name, state: result.state, failures: failures.length }); // details (failures, answer) stay in KVS: no model text in logs
       } catch (e) {
         result = { state: isTokenLimit(e?.message) ? 'notrun' : 'fail', failures: [String(e?.message ?? e)], threw: true };
-        log({ eval: n, state: result.state, error: String(e?.message ?? e) });
+        log({ eval: n, state: result.state, errorType: e?.name ?? 'Error' });
       }
       // One cost line per scenario that actually ran (#43), so a live eval's spend is in forge logs. Logged before
       // the "still current?" check: a run a newer start replaced still spent money. Stale and redelivered jobs

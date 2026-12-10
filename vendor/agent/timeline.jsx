@@ -1,4 +1,4 @@
-// "Agent run" timeline for UI Kit (@forge/react). Feed it timelineRows(run, trace) from a resolver.
+// "Agent run" timeline for UI Kit (@forge/react). Feed it agent.view(runId) (or timelineRows) from a resolver.
 //   import { AgentTimeline } from '@codegeist/agent/timeline.jsx';
 //   <AgentTimeline view={view} onApprove={(callId) => invoke('approve', { runId, callId })} onReject={...} />
 import React from 'react';
@@ -24,7 +24,8 @@ export const AgentTimeline = ({ view, onApprove, onReject, busy = false }) => {
       ))}
       {view.pending.map((p) => (
         <SectionMessage key={p.callId} appearance="warning" title={`Approve ${p.tool}?`}>
-          <Text><Strong>{p.effect}</Strong>: {JSON.stringify(p.args)}</Text>
+          <Text><Strong>{p.effect}</Strong>: {p.text ?? JSON.stringify(p.args)}</Text>
+          {p.text && p.text !== JSON.stringify(p.args) && <Text>Exact change: {JSON.stringify(p.args)}</Text>}
           <Inline space="space.100">
             <Button appearance="primary" isDisabled={busy} onClick={() => onApprove?.(p.callId)}>Approve</Button>
             <Button isDisabled={busy} onClick={() => onReject?.(p.callId)}>Reject</Button>

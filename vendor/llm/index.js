@@ -16,7 +16,29 @@ export function parseJson(text) {
   const a = s.indexOf('{');
   const b = s.lastIndexOf('}');
   if (a < 0 || b <= a) throw new Error('no JSON object in model output');
-  return JSON.parse(s.slice(a, b + 1));
+  try {
+    return JSON.parse(s.slice(a, b + 1));
+  } catch {
+    // JSON.parse's own message quotes the text it failed on: model output, which may echo work item or page text.
+    throw new Error('model output is not valid JSON');
+  }
+}
+
+/**
+ * A fallback reason that is safe to log (Marketplace security requirement 6: no personal data in logs).
+ * Model output, validation messages and API response bodies can echo work item or page text, names or
+ * account IDs, so only a fixed category leaves the wrapper: timeout, bad JSON, failed validation, token limit,
+ * or the API's HTTP status.
+ */
+export function safeReason(e, { validating = false } = {}) {
+  const msg = String(e?.message ?? '');
+  const body = String(e?.context?.responseText ?? '');
+  if (/limit of \d+ tokens|token usage limit/i.test(`${msg} ${body}`)) return 'model token limit reached';
+  if (/^model call timed out after \d+ ms$/.test(msg)) return msg;
+  if (msg === 'model output is not valid JSON' || msg === 'no JSON object in model output') return msg;
+  if (validating) return 'model output failed validation';
+  const status = e?.context?.status ?? e?.status ?? e?.statusCode;
+  return Number.isInteger(status) ? `model call failed (HTTP ${status})` : 'model call failed';
 }
 
 function withTimeout(promise, ms) {
@@ -85,7 +107,7 @@ export function createLlm({ chat, store, dailyCap = 200, now = () => new Date() 
     }
 
     const slot = await claimDailySlot(store, { cap: dailyCap, now }).catch((e) => e);
-    if (slot !== true) return { value: fallback(), source: 'fallback', reason: slot === false ? 'daily cap reached' : `storage error: ${slot?.message ?? slot}` };
+    if (slot !== true) return { value: fallback(), source: 'fallback', reason: slot === false ? 'daily cap reached' : 'storage error' };
 
     try {
       // No temperature/top_p: claude-sonnet-5 and claude-opus-5 reject them on Forge.
@@ -102,11 +124,17 @@ export function createLlm({ chat, store, dailyCap = 200, now = () => new Date() 
       );
       const content = res?.choices?.[0]?.message?.content;
       const text = typeof content === 'string' ? content : (content ?? []).map((p) => p?.text ?? '').join('');
-      const value = validate(parseJson(text));
+      const parsed = parseJson(text);
+      let value;
+      try {
+        value = validate(parsed);
+      } catch (e) {
+        return { value: fallback(), source: 'fallback', reason: safeReason(e, { validating: true }) };
+      }
       await store.set(cacheKey, value);
       return { value, source: 'model' };
     } catch (e) {
-      return { value: fallback(), source: 'fallback', reason: String(e?.context?.responseText ?? e?.message ?? e) };
+      return { value: fallback(), source: 'fallback', reason: safeReason(e) };
     }
   };
 }
