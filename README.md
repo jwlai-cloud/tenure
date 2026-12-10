@@ -54,7 +54,7 @@ You need a Jira Cloud site with Rovo and Jira admin rights (for the demo project
 - **Rules** decide levels, `check_autonomy` and the Done gate. No model makes those calls.
 - **The Outcome Reviewer** is an agent on our shared Forge agent runtime (Claude Sonnet 5 through Forge LLMs). It reads work items only in the project it is reviewing, plus Tenure's agent records, which span projects. Every write the reviewer makes waits for a person, and each step is kept in an audit trail.
 - **AI off:** the Forge variable `TENURE_AI_OFF=true` sets every model cap to 0 (no code change; see `docs/SUBMISSION.md`). The rules, the record and the gate keep working.
-- **Cost:** a review takes about 20–30 seconds and costs about $0.05 to $0.13 (measured 9 Dec). Each install has one daily counter of model calls, shared by briefs and reviews. Briefs stop at 25 and reviews at 50 by default; production sets 40 and 80, enough for about 3 judge walkthroughs a day (`docs/SUBMISSION.md`). Past it, or if a review fails, Tenure records nothing and says so in a comment: a penalty needs a review a person approves. The panel shows the stopped review.
+- **Cost:** a review takes about 20–30 seconds and costs about $0.05 to $0.13 (measured 9 Dec). Each install has one daily counter of model calls, shared by briefs and reviews. Briefs stop at 25 and reviews at 50 by default. Production allows at most 20 model calls per site per day (briefs up to 8), enough for one judge walk-through. Cost controls, including the kill switch, are in `docs/SUBMISSION.md`. Past it, or if a review fails, Tenure records nothing and says so in a comment: a penalty needs a review a person approves. The panel shows the stopped review.
 
 ## Bitbucket pull requests (optional)
 
@@ -126,7 +126,7 @@ The Outcome Reviewer has 10 golden scenarios in `evals/scenarios.js`. Tools are 
   ```
 
 - Cost, measured: about **$0.05 to $0.13 per scenario** (about $0.084 on average on 10 Dec): $0.67, $0.52 and $0.50 for three runs of all 10 (12 Nov 2026). Ask before a live run.
-- Live evals share the install's model-call counter with real reviews, so a full run can use up the reviewer's daily cap of 50. Run them on the dev site, not where judges test.
+- Live evals share the install's model-call counter with real reviews, so a full run can use up the reviewer's default daily cap of 50 (20 in production). Run them on the dev site, not where judges test.
 - Latest live pass rate: **9/10** (10 Dec 2026, $0.84, after the Fable fixes). The miss: the reviewer skipped `record_verdict` once (#76). Details in `docs/PROGRESS.md`.
 
 ## Where things are

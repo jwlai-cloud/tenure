@@ -12,7 +12,7 @@ The narration is in full sentences, at about 150 words a minute. It is about 530
 
 **Install and site**
 - Record from the **production** install (no `DEV` badge on the panel), installed from the sharing link on the recording site. Dev (`one-atlas-vzzq`, project TNR) is the rehearsal site.
-- Production variables must be set and deployed: `BRIEF_DAILY_CAP=40`, `REVIEWER_DAILY_CAP=80`, no `TENURE_AI_OFF`.
+- Production caps are `BRIEF_DAILY_CAP=8` and `REVIEWER_DAILY_CAP=20`, with no `TENURE_AI_OFF` (`docs/SUBMISSION.md`, Cost controls). The video's take uses about 12 model calls (migration brief about 3, docs brief about 3, reopen review about 6). It has no take-over review, unlike the README walk-through (about 15). That's one take per site per day, since a second take would pass 20. Rehearse on dev. Or, on recording day only, raise `REVIEWER_DAILY_CAP` for the recording site's environment and deploy, then lower it again.
 - **Don't run live evals on recording day.** They share the install's daily model-call counter.
 
 **Data**
