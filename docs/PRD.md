@@ -4,7 +4,7 @@ Earned autonomy for AI teammates.
 
 - **Category:** Apps for Software Teams
 - **Bonus:** Best app with Atlassian MCP (also tick Agents)
-- **Status:** Built and submitted, updated 2026-12-10
+- **Status:** Built; submission in progress (deadline 22 Dec 2026), updated 2026-12-10
 
 ## Pitch
 
@@ -83,9 +83,9 @@ Updated 2026-11-12 after the scope review (#19). Past winners did one thing well
 
 ## Demo (under 5 minutes)
 
-The full script is in `docs/DEMO.md` (4:25). Outline:
+The full script is in `docs/DEMO.md` (4:30). Outline:
 
-1. **0:00** Hook: the agent's last migration locked the orders table (seeded demo data). Should it finish another one?
+1. **0:00** Hook: two of the agent's migrations were reverted, one locked the orders table (seeded demo data). Should it finish another one?
 2. **0:10** Who it's for: engineering leads handing Jira work to AI agents. The trust table.
 3. **0:30** The record card, Tenure's comment, and the cited mission brief on the migration item.
 4. **1:00** Claude Code over Atlassian MCP asks `check_autonomy`: denied, because the assignee is on Probation.
@@ -103,7 +103,7 @@ The full script is in `docs/DEMO.md` (4:25). Outline:
 ## Risks and kill criteria
 
 - **Biggest risk (resolved):** linking a PR to the agent that wrote it and reading its outcome. Bitbucket PR signals work on the dev site since 13 Nov (ADR 0011), so the kill criterion was not triggered.
-- External MCP endpoint is Preview and needs an admin toggle. Document it; Rovo Studio path works without it.
+- External MCP endpoint was in Preview when checked (Nov 2026; re-check before submitting) and needs an admin toggle. Document it; Rovo Studio path works without it.
 - Bitbucket PR signals need a workspace and a webhook. They are optional for judges; the issue panel, gate and test agent are not.
 
 ## Open questions
