@@ -1,5 +1,10 @@
 # Tenure progress
 
+## 2026-12-10 — production AI capped at 20 model calls per site per day
+
+- Approved by the user: production `BRIEF_DAILY_CAP=8` and `REVIEWER_DAILY_CAP=20`, deployed as 2.3.0. 8/12 was suggested, but the counter is shared, so 12 would stop the reopen review in a README walk-through (about 15 calls).
+- `docs/SUBMISSION.md` has a "Cost controls" section: the caps, the kill switch for every site (`TENURE_AI_OFF`), and turning sharing off as a last resort.
+
 ## 2026-12-10 — live eval after the Fable fixes: 9/10, $0.84
 
 - One run, approved, on dev from main d36df86 (all Fable fixes S1–S8, the MCP loop and AI-off), budget $1.20. Cost $0.84, summed from the `evalCost` lines.

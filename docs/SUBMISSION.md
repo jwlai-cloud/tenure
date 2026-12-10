@@ -21,8 +21,9 @@ Every judge site that installs Tenure bills its model calls to us. Three control
    forge deploy -e production
    ```
 
-   - Caps count model calls, not runs. Each install has one counter per day, shared by briefs and reviews. A brief may start while the day's total is under 8; a review while it's under 20. So **20 is the daily total**; the two caps don't add up.
-   - Why 8/20: one README walk-through is about 15 calls. The migration brief is about 3 (total 3). The take-over review is about 6 (total 9). The docs brief is skipped once the total passes 8; the agent then gets the rule-built brief. The reopen review is about 6 (total 15), which leaves room to spare.
+   - Caps count model calls, not runs. Each install has one counter per day (UTC), shared by briefs and reviews. The cap is checked on every model call: a brief's call goes ahead while the day's total is under 8, a review's while it's under 20. A run can stop part-way. So **20 is the daily total**; the two caps don't add up.
+   - Why 8/20: one README walk-through is typically about 15 of the 20 calls. The migration brief is about 3 (total 3). The take-over review is about 6 (total 9). The docs brief stops at the cap, since the total is past 8; the panel says the brief could not be prepared, and the agent gets the rule-built brief. The reopen review is about 6 (total 15).
+   - The margin is small. Budgets allow up to 6 calls per brief and 8 per review, so the worst case is about 22. Retries and reruns also count, for example running Load demo data again or reassigning. If the cap is hit, the reopen review records nothing and says so.
    - A brief is about 3 model calls, a review 5–8. Measured on 9 Dec: about $0.05 per brief and $0.13 per review, roughly $0.015–0.02 per call. At most about **$0.30–0.40 per site per day**.
    - Past a cap, Tenure records nothing and says so in a comment (S5). The rules, the record and the gate keep working.
    - Variables apply only after a deploy.
@@ -39,7 +40,7 @@ Every judge site that installs Tenure bills its model calls to us. Three control
    - Reopens and take-overs get a comment, "AI reviews are turned off on this site", and nothing is recorded.
    - To turn it back on: `forge variables unset -e production TENURE_AI_OFF`, then deploy.
 
-3. **Stop new installs:** in the developer console, set Distribution back to **Not sharing**. The sharing link then stops working for new installs. Existing installs keep running, so use the kill switch for them.
+3. **Stop new installs (last resort):** in the developer console, set Distribution back to **Not sharing**. The sharing link should then stop working for new installs; existing installs should keep running, so use the kill switch for them (not checked here). During judging this also locks out judges who haven't installed yet.
 
 ## What the user clicks to get the sharing link
 
