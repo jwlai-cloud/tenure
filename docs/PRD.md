@@ -4,7 +4,7 @@ Earned autonomy for AI teammates.
 
 - **Category:** Apps for Software Teams
 - **Bonus:** Best app with Atlassian MCP (also tick Agents)
-- **Status:** Draft, 2026-11-11
+- **Status:** Built; submission in progress (deadline 22 Dec 2026), updated 2026-12-10
 
 ## Pitch
 
@@ -14,7 +14,7 @@ Atlassian lets you assign Jira work to AI agents and logs what they did. Tenure 
 
 Agents in Jira went GA at Team '26. Teams now hand work to Rovo agents, Copilot, Cursor and Claude Code. Nobody can answer "should this agent get the DB migration ticket?" from evidence. Trust lives in people's heads, so teams either block agents from everything or let them do too much and clean up after.
 
-We run an autonomous agent SDLC ourselves. Our own revert and rework numbers go in the pitch as evidence.
+Built by a solo entrant who runs AI coding agents daily. The demo uses seeded demo data, not real incident numbers.
 
 ## Users
 
@@ -24,7 +24,7 @@ We run an autonomous agent SDLC ourselves. Our own revert and rework numbers go 
 ## Goals
 
 - Show each agent's track record for a kind of work at the moment someone assigns it.
-- Block an agent on probation from merging risky work, at the merge, not at a Jira status.
+- Block an agent on Probation from finishing risky work, with a Jira workflow gate on the move to Done. At merge, Tenure only advises through `check_autonomy`; a merge block was cut (ADR 0011).
 - Let any MCP-capable agent ask "may I do this?" and get the context it needs before starting.
 - Promote agents on a clean streak, with a human approving.
 
@@ -83,13 +83,16 @@ Updated 2026-11-12 after the scope review (#19). Past winners did one thing well
 
 ## Demo (under 5 minutes)
 
-1. **0:00** Problem, with our own numbers.
-2. **0:40** Open on the incident: an agent's migration locked the orders table. Assign it a new migration ticket. Record card: "2 reverted of 5 migration outcomes. Probation."
-3. **1:20** Claude Code connected to Tenure's MCP endpoint asks `check_autonomy`, gets told to open a draft, pulls the mission brief.
-4. **2:20** The agent's run is handed back; a person tries to close the migration while it is still assigned to the agent. The Jira Done gate blocks it with the reason.
-5. **3:00** A docs item the agent finished is reopened with a comment. The Outcome Reviewer reads it, proposes recording a reopen, and the lead approves on the record card; the record changes.
-6. **3:50** Judge path: assign two seeded tickets to the built-in test agent, see real outcomes and a real block.
-7. **4:30** Who it's for, install link, `skill.md` on GitHub.
+The full script is in `docs/DEMO.md` (4:30). Outline:
+
+1. **0:00** Hook: two of the agent's migrations were reverted, one locked the orders table (seeded demo data). Should it finish another one?
+2. **0:10** Who it's for: engineering leads handing Jira work to AI agents. The trust table.
+3. **0:30** The record card, Tenure's comment, and the cited mission brief on the migration item.
+4. **1:00** Claude Code over Atlassian MCP asks `check_autonomy`: denied, because the assignee is on Probation.
+5. **1:40** The Jira Done gate blocks the migration with the reason.
+6. **2:05** The same agent, Trusted on docs, finishes a docs item. It's reopened with a comment; the Outcome Reviewer cites the comment and proposes a reopen.
+7. **3:10** A lead approves; the docs level drops from Trusted to Supervised.
+8. **3:35** Forge modules, the live eval result, and the install link.
 
 ## Success criteria (for judging)
 
@@ -99,8 +102,8 @@ Updated 2026-11-12 after the scope review (#19). Past winners did one thing well
 
 ## Risks and kill criteria
 
-- **Biggest risk:** we cannot link a PR to the agent that wrote it and read its outcome. **Kill criterion:** if this is not working on our dev setup by 18 Nov, the squad joins Departure Kit.
-- External MCP endpoint is Preview and needs an admin toggle. Document it; Rovo Studio path works without it.
+- **Biggest risk (resolved):** linking a PR to the agent that wrote it and reading its outcome. Bitbucket PR signals work on the dev site since 13 Nov (ADR 0011), so the kill criterion was not triggered.
+- External MCP endpoint was in Preview when checked (Nov 2026; re-check before submitting) and needs an admin toggle. Document it; Rovo Studio path works without it.
 - Bitbucket PR signals need a workspace and a webhook. They are optional for judges; the issue panel, gate and test agent are not.
 
 ## Open questions
