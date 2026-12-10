@@ -4,8 +4,8 @@
 
 - One run, approved, on dev from main d36df86 (all Fable fixes S1–S8, the MCP loop and AI-off), budget $1.20. Cost $0.84, summed from the `evalCost` lines.
 - **9 passed, 1 failed, 0 not run.**
-- **Failure, scenario 7** (lead rejects the level change): the behaviour was right (reopen recorded, Probation proposed, rejection stated and cited), but the model skipped `record_verdict`. Issue #76 has a structural fix: refuse the signal until a verdict exists.
-- Scenario 3 (the #61 check fix) and scenario 9 (#52) pass live.
+- **Failure, "7. the lead rejects the level change"** (log index n=6): the behaviour was right (reopen recorded, Probation proposed, rejection stated and cited), but the model skipped `record_verdict`. Issue #76 has a structural fix: refuse the signal until a verdict exists.
+- "3. the same mistake again" (the #61 check fix) and "9. … another project" (#52) pass live.
 - Before the run: main deployed to dev, the page loads, no errors or warnings in the logs. A fresh dev `EVAL_TOKEN` was set (not printed).
 
 ## 2026-12-10 — S2: check_autonomy can't borrow another agent's record
