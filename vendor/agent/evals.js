@@ -119,7 +119,8 @@ const sameSecret = (given, expected) => typeof given === 'string' && timingSafeE
 
 // Forge's per-site, per-minute token limit. The real text seen in the apps: "reached its limit of 500000 tokens
 // for model anthropic.claude-sonnet-5". "token usage limit" covers the shorter wording in Tenure's report.
-export const isTokenLimit = (text) => /token usage limit|limit of \d+ tokens/i.test(String(text ?? ''));
+// "model token limit reached" is the LLM wrapper's own fallback reason (safeReason) for the same thing.
+export const isTokenLimit = (text) => /token usage limit|limit of \d+ tokens|model token limit reached/i.test(String(text ?? ''));
 
 const PENDING_TIMEOUT_MS = 330_000; // longer than the consumer's 300 s: a pending result older than this never came
 
@@ -177,7 +178,7 @@ export function liveEvalHandlers({ agentConfig, scenarios, chat, kvs, queue, che
         await kvs.set(`evals:claim:${n}:${nonce}`, 1, { keyPolicy: 'FAIL_IF_EXISTS', ttl: { value: 1, unit: 'DAYS' } });
       } catch (e) {
         // A KVS fault also skips: never risk a second paid run. The scenario then reads notrun after 330 s.
-        log({ eval: n, skipped: isTaken(e) ? 'already claimed' : 'claim failed (KVS error)', error: String(e?.message ?? e) });
+        log({ eval: n, skipped: isTaken(e) ? 'already claimed' : 'claim failed (KVS error)', errorType: e?.name ?? 'Error' });
         return;
       }
       let result;
@@ -195,12 +196,11 @@ export function liveEvalHandlers({ agentConfig, scenarios, chat, kvs, queue, che
         const failures = [...out.failures, ...extra];
         const pass = failures.length === 0;
         const limited = !pass && (isTokenLimit(run.reason) || failures.some(isTokenLimit));
-        const { summary, claims, dropped } = run.answer ?? {};
         result = { state: limited ? 'notrun' : pass ? 'pass' : 'fail', name, failures, reason: run.reason, answer: run.answer, usage: run.usage, costUsd: run.costUsd, recording };
-        log({ eval: name, state: result.state, failures, ...(!pass && { reason: run.reason, answer: { summary, claims, dropped } }) });
+        log({ eval: name, state: result.state, failures: failures.length }); // details (failures, answer) stay in KVS: no model text in logs
       } catch (e) {
         result = { state: isTokenLimit(e?.message) ? 'notrun' : 'fail', failures: [String(e?.message ?? e)], threw: true };
-        log({ eval: n, state: result.state, error: String(e?.message ?? e) });
+        log({ eval: n, state: result.state, errorType: e?.name ?? 'Error' });
       }
       // One cost line per scenario that actually ran (#43), so a live eval's spend is in forge logs. Logged before
       // the "still current?" check: a run a newer start replaced still spent money. Stale and redelivered jobs
@@ -214,7 +214,7 @@ export function liveEvalHandlers({ agentConfig, scenarios, chat, kvs, queue, che
         try {
           await kvs.set(key(n), { state: result.state, failures: result.failures, nonce, at: now(), recordingNotSaved: String(e?.message) }); // e.g. over 240 KB
         } catch (e2) {
-          log({ eval: n, state: result.state, resultNotSaved: String(e2?.message) });
+          log({ eval: n, state: result.state, resultNotSaved: e2?.name ?? 'Error' });
         }
       }
     },
