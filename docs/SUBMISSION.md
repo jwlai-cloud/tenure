@@ -9,33 +9,37 @@ Deadline: 22 Dec 2026, 12:00 PT.
 - After this PR merges, deploy production again from `main`. That gives production the `app.rovo` metadata, which `rovo:mcp` needs from 5 Jan 2027, during judging.
 - `EVAL_TOKEN` is dev only, so the live-eval trigger answers "end" in production.
 
-## Production model caps and the AI-off switch
+## Cost controls
 
-Caps count model calls, not runs. Each install has one model-call counter per day, shared by reviews and briefs. The defaults are reviews up to 50 calls a day and briefs up to 25. For judging, set slightly higher caps with the next production deploy:
+Every judge site that installs Tenure bills its model calls to us. Three controls, from small to total:
 
-```bash
-forge variables set -e production REVIEWER_DAILY_CAP 80
-forge variables set -e production BRIEF_DAILY_CAP 40
-forge deploy -e production
-```
+1. **Production caps (set 10 Dec 2026, production 2.3.0):** at most **20 model calls per site per day**.
 
-- Variables apply only after a deploy.
-- Briefs stop once the day's total reaches 40 model calls, from briefs and reviews together. Reviews can go on until it reaches 80.
-- Why 40/80: every judge site bills us. A full judge walkthrough is about 28 model calls, so 80 allows about 3 walkthroughs per site per day.
-- A brief is about 3 model calls, a review 5–8. Measured on 9 Dec: about $0.05 per brief and $0.13 per review, roughly $0.015–0.02 per call. A full day at 80 calls costs at most about $1.60–2.40 per site.
-- Past a cap, Tenure records nothing and says so in a comment (S5).
+   ```bash
+   forge variables set -e production BRIEF_DAILY_CAP 8
+   forge variables set -e production REVIEWER_DAILY_CAP 20
+   forge deploy -e production
+   ```
 
-**AI off:** to stop all model calls on an install without a code change:
+   - Caps count model calls, not runs. Each install has one counter per day, shared by briefs and reviews. A brief may start while the day's total is under 8; a review while it's under 20. So **20 is the daily total**; the two caps don't add up.
+   - Why 8/20: one README walk-through is about 15 calls. The migration brief is about 3 (total 3). The take-over review is about 6 (total 9). The docs brief is skipped once the total passes 8; the agent then gets the rule-built brief. The reopen review is about 6 (total 15), which leaves room to spare.
+   - A brief is about 3 model calls, a review 5–8. Measured on 9 Dec: about $0.05 per brief and $0.13 per review, roughly $0.015–0.02 per call. At most about **$0.30–0.40 per site per day**.
+   - Past a cap, Tenure records nothing and says so in a comment (S5). The rules, the record and the gate keep working.
+   - Variables apply only after a deploy.
 
-```bash
-forge variables set -e production TENURE_AI_OFF true
-forge deploy -e production
-```
+2. **Kill switch for every site (AI off):** stops all model calls on every production install, with no code change:
 
-- Every cap becomes 0: reviews, briefs and live evals. Runs stop before any model call.
-- The rules still work: the record, `check_autonomy` and the Done gate.
-- Reopens and take-overs get a comment, "AI reviews are turned off on this site", and nothing is recorded.
-- To turn it back on: `forge variables unset -e production TENURE_AI_OFF`, then deploy.
+   ```bash
+   forge variables set -e production TENURE_AI_OFF true
+   forge deploy -e production
+   ```
+
+   - Every cap becomes 0: reviews, briefs and live evals. Runs stop before any model call.
+   - The rules still work: the record, `check_autonomy` and the Done gate.
+   - Reopens and take-overs get a comment, "AI reviews are turned off on this site", and nothing is recorded.
+   - To turn it back on: `forge variables unset -e production TENURE_AI_OFF`, then deploy.
+
+3. **Stop new installs:** in the developer console, set Distribution back to **Not sharing**. The sharing link then stops working for new installs. Existing installs keep running, so use the kill switch for them.
 
 ## What the user clicks to get the sharing link
 
