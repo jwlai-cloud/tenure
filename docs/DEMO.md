@@ -16,7 +16,8 @@ The narration is in full sentences, at about 150 words a minute. It is about 530
 - **Don't run live evals on recording day.** They share the install's daily model-call counter.
 
 **Data**
-- First time on a new install: open Rovo, pick **Tenure Test Agent**, and make sure it shows in a work item's assignee picker. Load demo data needs its Jira account.
+- First time on a new install: open Rovo, pick **Tenure Test Agent**, and make sure it shows in a work item's assignee picker. Load demo data needs its Jira account. (On the 15 Dec production install it didn't appear; see PROGRESS.)
+- Switching installs on a site: remove the old environment's "Tenure autonomy gate" from the TNR workflow's Done transition, or every Done fails with "couldn't find validator tenure-gate". Done for the development gate on 15 Dec.
 - Apps → Tenure → **Load demo data** on the recording site (Jira admin). Note the keys it prints: the migration item is `TNR-M` below, the docs item `TNR-D`.
 - Add the **Tenure** panel to `TNR-M` and `TNR-D` once: apps button under the title → **Tenure**.
 - Assign `TNR-M` to **Tenure Test Agent** before recording. This starts model runs (the mission brief, and Jira's own agent run), and the brief takes about 20 seconds. On camera, show the result.
