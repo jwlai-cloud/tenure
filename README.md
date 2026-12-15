@@ -16,6 +16,8 @@ You need a Jira Cloud site with Rovo and Jira admin rights (for the demo project
    - **Expect:** Apps → **Tenure** opens a page with a **Load demo data** button and an empty table.
 2. **Open Rovo once** and pick **Tenure Test Agent** from the agents list. This creates the agent's Jira account.
    - **Expect:** Tenure Test Agent shows in Rovo's agent list, and in a work item's assignee picker.
+   - If it isn't in the assignee picker, an admin turns on its Work item surface: Rovo → Browse agents → Tenure Test Agent → ⋯ → Edit agent → Surfaces → **Work item**. Also check admin.atlassian.com → AI and Rovo → Agents. New Forge agents only become assignable once this is on.
+   - Without it, Load demo data still works: it seeds the history under the agent's name and says what to turn on. The trust table and `check_autonomy` (agentName "Tenure Test Agent") work, but assigning and the Done gate (steps 4–7) don't.
 3. **Load demo data.** On Apps → Tenure, click **Load demo data** and wait about 20 seconds.
    - **Expect:** a message ending "Done. Created TNR-1 (migration), TNR-2 (docs), TNR-3 (tests). Tenure gate added to the Done transition. Assign the work items to Tenure Test Agent." The keys may differ. On a second run it says the gate is "already on".
    - **Expect:** the table lists **Tenure Test Agent**: **Probation** on migration (2 reverted of 5), **Trusted** on docs (6 clean). It also lists **Cursor (demo)** (Trusted, migration) and **Copilot (demo)** (Supervised, tests).

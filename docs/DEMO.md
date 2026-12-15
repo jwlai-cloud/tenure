@@ -11,17 +11,19 @@ The narration is in full sentences, at about 150 words a minute. It is about 530
 ## Before recording
 
 **Install and site**
-- Record from the **production** install (no `DEV` badge on the panel), installed from the sharing link on the recording site. Dev (`one-atlas-vzzq`, project TNR) is the rehearsal site.
-- Production caps are `BRIEF_DAILY_CAP=8` and `REVIEWER_DAILY_CAP=20`, with no `TENURE_AI_OFF` (`docs/SUBMISSION.md`, Cost controls). The video's take uses about 12 model calls (migration brief about 3, docs brief about 3, reopen review about 6). It has no take-over review, unlike the README walk-through (about 15). That's one take per site per day, since a second take would pass 20. Rehearse on dev. Or, on recording day only, raise `REVIEWER_DAILY_CAP` for the recording site's environment and deploy, then lower it again.
+- Record on **one-atlas-vzzq** with the **production** install (no `DEV` badge on the panel). Decided 15 Dec: the development install there was removed and production 2.4.0 installed in its place (project TNR). There's no separate rehearsal install any more, so every run spends production caps.
+- Production caps are `BRIEF_DAILY_CAP=8` and `REVIEWER_DAILY_CAP=20`, with no `TENURE_AI_OFF` (`docs/SUBMISSION.md`, Cost controls). The video's take uses about 12 model calls (migration brief about 3, docs brief about 3, reopen review about 6). It has no take-over review, unlike the README walk-through (about 15). That's one take per day at these caps. The coordinator raises `REVIEWER_DAILY_CAP` (and `BRIEF_DAILY_CAP`) for production right before recording, deploys, and lowers them again afterwards.
 - **Don't run live evals on recording day.** They share the install's daily model-call counter.
 
 **Data**
+- First time on a new install: make sure **Tenure Test Agent** shows in a work item's assignee picker. If it doesn't, an admin opens Rovo → Browse agents → Tenure Test Agent → ⋯ → Edit agent → Surfaces, turns on **Work item**, and checks admin.atlassian.com → AI and Rovo → Agents. Then click Load demo data again, so the history goes to the agent's real account. Shots 3–8 need it assignable. (On 15 Dec it wasn't, on the production install; see PROGRESS.)
+- Switching installs on a site: remove the old environment's "Tenure autonomy gate" from the TNR workflow's Done transition, or every Done fails with "couldn't find validator tenure-gate". Done for the development gate on 15 Dec.
 - Apps → Tenure → **Load demo data** on the recording site (Jira admin). Note the keys it prints: the migration item is `TNR-M` below, the docs item `TNR-D`.
 - Add the **Tenure** panel to `TNR-M` and `TNR-D` once: apps button under the title → **Tenure**.
 - Assign `TNR-M` to **Tenure Test Agent** before recording. This starts model runs (the mission brief, and Jira's own agent run), and the brief takes about 20 seconds. On camera, show the result.
 
 **MCP for shot 4**
-- An org admin has turned on **Expose tools via external MCP endpoint** (Admin → Apps → Connected apps → Tenure).
+- An org admin has turned on **Expose tools via external MCP endpoint** for the **production** install (admin.atlassian.com → Apps → Sites → one-atlas-vzzq → Connected apps → Tenure). The setting on the old development install doesn't carry over.
 - Claude Code is connected to `https://mcp.atlassian.com/forge/47403e71-6558-40da-96bb-0002c29131d5` and signed in. Tool names have a suffix on non-production installs (`check-autonomy_development`); check the production names once before recording.
 
 **Clips**

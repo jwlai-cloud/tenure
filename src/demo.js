@@ -2,7 +2,8 @@
 // Safe to run twice: the seeded history is replaced, work items are added again.
 import { asUser, route, jira } from './atlassian.js';
 import { addSignal, clearAgent, getMeta, setMeta } from './store.js';
-import { planDemoProject, pickIssueType, CANDIDATES } from './lib/demokey.js';
+import { planDemoProject, pickIssueType, CANDIDATES, demoAgentIdentity, AGENT_SURFACE_HINT } from './lib/demokey.js';
+import { nameId } from './lib/agent.js';
 import { findTestAgent, TEST_AGENT_NAME } from './tenure.js';
 import { addGate } from './lib/gate.js';
 
@@ -92,11 +93,11 @@ export const demoKey = async () => (await getMeta('demoProjectKey')) ?? PROJECT_
 // Step 2: the history. Needs the test agent's Jira account, which exists once Rovo has the agent.
 export async function demoHistory() {
   const key = await demoKey();
-  const agent = await findTestAgent(asUser(), key);
-  if (!agent) throw new Error(`Could not find "${TEST_AGENT_NAME}" as a Jira user. Open Rovo once so the agent account is created, then try again.`);
-  for (const id of [agent.accountId, 'demo:cursor', 'demo:copilot']) await clearAgent(id);
+  const agent = demoAgentIdentity(await findTestAgent(asUser(), key), TEST_AGENT_NAME, nameId);
+  // Clear both identities, so switching between them (the account appears later) leaves no stale record.
+  for (const id of new Set([agent.accountId, nameId(TEST_AGENT_NAME), 'demo:cursor', 'demo:copilot'])) await clearAgent(id);
   for (const s of history(agent.accountId, key)) await addSignal(s);
-  return { agent, signals: history(agent.accountId, key).length };
+  return { agent, nameOnly: agent.nameOnly, signals: history(agent.accountId, key).length, ...(agent.nameOnly ? { hint: AGENT_SURFACE_HINT } : {}) };
 }
 
 // Step 3: work items for the judge to assign to the test agent.

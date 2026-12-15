@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { planDemoProject, isOurs, pickIssueType, CANDIDATES } from './demokey.js';
+import { planDemoProject, isOurs, pickIssueType, CANDIDATES, demoAgentIdentity, AGENT_SURFACE_HINT } from './demokey.js';
+import { nameId } from './agent.js';
 
 const all = (over) => Object.fromEntries(CANDIDATES.map((k) => [k, null]).map(([k, v]) => [k, k in over ? over[k] : v]));
 
@@ -35,4 +36,12 @@ test('pickIssueType: Task by name, else the first standard type, never an epic o
   assert.equal(pickIssueType([epic, sub]), null);
   assert.equal(pickIssueType([{ id: '6', name: 'Initiative', hierarchyLevel: 2 }, { id: '7', name: 'Tâche', untranslatedName: 'Task', hierarchyLevel: 0 }, { id: '8', name: 'Bug', hierarchyLevel: 0 }]).id, '7');
   assert.equal(pickIssueType(undefined), null);
+});
+
+test('demoAgentIdentity: the real account when found, else the name-only ID check_autonomy uses (judge-path fix)', () => {
+  assert.deepEqual(demoAgentIdentity({ accountId: 'acc-1' }, 'Tenure Test Agent', nameId), { accountId: 'acc-1', name: 'Tenure Test Agent', nameOnly: false });
+  assert.deepEqual(demoAgentIdentity(null, 'Tenure Test Agent', nameId), { accountId: 'name:tenure test agent', name: 'Tenure Test Agent', nameOnly: true });
+  assert.equal(demoAgentIdentity({}, 'Tenure Test Agent', nameId).nameOnly, true);
+  assert.match(AGENT_SURFACE_HINT, /Edit agent → Surfaces, turns on Work item/);
+  assert.match(AGENT_SURFACE_HINT, /admin\.atlassian\.com → AI and Rovo → Agents/);
 });
