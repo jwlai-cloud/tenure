@@ -1,5 +1,12 @@
 # Tenure progress
 
+## 2026-12-15 — recording moves to production on one-atlas-vzzq
+
+- The user decided the videos are recorded on the production install on one-atlas-vzzq.
+- The development install there is uninstalled (`forge uninstall -e development`), and production 2.4.0 is installed through the CLI, with no consent step needed. Production storage starts empty, so the old leftover "Claude Code · migration" row is gone.
+- The production Tenure Test Agent needs its own Jira account before Load demo data works (see DEMO.md "Before recording").
+- The TNR workflow still has the old development gate validator next to the production one; Done transitions are checked below.
+
 ## 2026-12-10 — production AI capped at 20 model calls per site per day
 
 - Approved by the user: production `BRIEF_DAILY_CAP=8` and `REVIEWER_DAILY_CAP=20`, deployed as 2.3.0. 8/12 was suggested, but the counter is shared, so 12 would stop the reopen review in a README walk-through (about 15 calls).
