@@ -16,7 +16,7 @@ The narration is in full sentences, at about 150 words a minute. It is about 530
 - **Don't run live evals on recording day.** They share the install's daily model-call counter.
 
 **Data**
-- First time on a new install: open Rovo, pick **Tenure Test Agent**, and make sure it shows in a work item's assignee picker. Load demo data needs its Jira account. (On the 15 Dec production install it didn't appear; see PROGRESS.)
+- First time on a new install: make sure **Tenure Test Agent** shows in a work item's assignee picker. If it doesn't, an admin opens Rovo → Browse agents → Tenure Test Agent → ⋯ → Edit agent → Surfaces, turns on **Work item**, and checks admin.atlassian.com → AI and Rovo → Agents. Then click Load demo data again, so the history goes to the agent's real account. Shots 3–8 need it assignable. (On 15 Dec it wasn't, on the production install; see PROGRESS.)
 - Switching installs on a site: remove the old environment's "Tenure autonomy gate" from the TNR workflow's Done transition, or every Done fails with "couldn't find validator tenure-gate". Done for the development gate on 15 Dec.
 - Apps → Tenure → **Load demo data** on the recording site (Jira admin). Note the keys it prints: the migration item is `TNR-M` below, the docs item `TNR-D`.
 - Add the **Tenure** panel to `TNR-M` and `TNR-D` once: apps button under the title → **Tenure**.

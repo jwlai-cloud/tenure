@@ -28,7 +28,7 @@ const App = () => {
       setProgress('Creating project…');
       await invoke('demoProject');
       setProgress('Seeding agent history…');
-      await invoke('demoHistory');
+      const seeded = await invoke('demoHistory');
       setProgress('Creating work items…');
       const issues = await invoke('demoIssues');
       setProgress('Adding the Tenure gate to the Done transition…');
@@ -44,7 +44,8 @@ const App = () => {
         // Not fatal: the rest of the demo works; the gate can be added by hand (README).
         gate = `Could not add the Tenure gate (${e.message ?? e}). Add it by hand: project settings, Workflows, Done transition, Validate details, Tenure autonomy gate.`;
       }
-      setProgress(`Done. Created ${issues.map((i) => `${i.key} (${i.workType})`).join(', ')}. ${gate} Assign the work items to Tenure Test Agent.`);
+      const next = seeded?.nameOnly ? seeded.hint : 'Assign the work items to Tenure Test Agent.';
+      setProgress(`Done. Created ${issues.map((i) => `${i.key} (${i.workType})`).join(', ')}. ${gate} ${next}`);
       await load();
     } catch (e) {
       setProgress(null);
